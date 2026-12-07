@@ -1,6 +1,7 @@
 package rawcheckpoint
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -384,16 +385,37 @@ func TestUploadedObjectIsForgottenOnlyAfterLastAcknowledgedBaseDropsIt(t *testin
 	assert.Equal(t, "forgotten", objectState())
 }
 
+type recordingCheckpointQueryer struct {
+	inner   checkpointQueryer
+	queries []string
+}
+
+func (r *recordingCheckpointQueryer) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	r.queries = append(r.queries, query)
+	return r.inner.QueryContext(ctx, query, args...)
+}
+
+func (r *recordingCheckpointQueryer) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	r.queries = append(r.queries, query)
+	return r.inner.QueryRowContext(ctx, query, args...)
+}
+
 func TestVersionElevenTimestampSummaryQueriesUseCoveringIndexes(t *testing.T) {
 	store := openCheckpointForTest(t, filepath.Join(t.TempDir(), "checkpoint.db"))
 
-	capturePlan := queryPlanDetails(t, store.db,
-		`SELECT max(last_captured_at) FROM raw_sources WHERE last_captured_at != ''`)
-	assert.Contains(t, strings.Join(capturePlan, "\n"), "raw_sources_last_captured_at_idx")
-	assert.NotContains(t, strings.Join(capturePlan, "\n"), "SCAN raw_sources")
+	captureRec := &recordingCheckpointQueryer{inner: store.db}
+	_, err := clientLastCaptureAt(t.Context(), captureRec, schemaVersion)
+	require.NoError(t, err)
+	require.Len(t, captureRec.queries, 1)
+	capturePlan := strings.Join(queryPlanDetails(t, store.db, captureRec.queries[0]), "\n")
+	assert.Contains(t, capturePlan, "COVERING INDEX raw_sources_last_captured_at_idx")
+	assert.NotContains(t, capturePlan, "SCAN raw_sources")
 
-	acceptedPlan := queryPlanDetails(t, store.db,
-		`SELECT max(head_acknowledged_at) FROM raw_sources WHERE head_acknowledged_at != ''`)
-	assert.Contains(t, strings.Join(acceptedPlan, "\n"), "raw_sources_head_acknowledged_at_idx")
-	assert.NotContains(t, strings.Join(acceptedPlan, "\n"), "SCAN raw_sources")
+	acceptedRec := &recordingCheckpointQueryer{inner: store.db}
+	_, err = clientLastAcceptedAt(t.Context(), acceptedRec, schemaVersion)
+	require.NoError(t, err)
+	require.Len(t, acceptedRec.queries, 1)
+	acceptedPlan := strings.Join(queryPlanDetails(t, store.db, acceptedRec.queries[0]), "\n")
+	assert.Contains(t, acceptedPlan, "COVERING INDEX raw_sources_head_acknowledged_at_idx")
+	assert.NotContains(t, acceptedPlan, "SCAN raw_sources")
 }

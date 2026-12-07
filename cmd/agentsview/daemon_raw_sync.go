@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawclient"
 	"go.kenn.io/agentsview/internal/rawwatch"
@@ -24,7 +26,7 @@ const (
 
 type daemonRawSyncRuntime interface {
 	HandleBatch(context.Context, syncpkg.WatchBatch) error
-	AuditAllStatus(context.Context) (bool, error)
+	AuditAllStatus(context.Context) (rawwatch.AuditAllResult, error)
 	Drain(context.Context) error
 	ClientSummary(context.Context) (rawcheckpoint.ClientStatus, error)
 	Roots() []syncpkg.WatchRoot
@@ -35,7 +37,7 @@ func (r *rawSyncRuntime) HandleBatch(ctx context.Context, batch syncpkg.WatchBat
 	return r.worker.HandleBatch(ctx, batch)
 }
 
-func (r *rawSyncRuntime) AuditAllStatus(ctx context.Context) (bool, error) {
+func (r *rawSyncRuntime) AuditAllStatus(ctx context.Context) (rawwatch.AuditAllResult, error) {
 	return r.worker.AuditAllStatus(ctx)
 }
 
@@ -84,9 +86,15 @@ type daemonRawSync struct {
 
 	cfg atomic.Pointer[config.Config]
 
-	batchMu sync.Mutex
-	batches *syncpkg.WatchBatchAccumulator
-	stopped bool
+	batchMu      sync.Mutex
+	batches      *syncpkg.WatchBatchAccumulator
+	retryBatches *syncpkg.WatchBatchAccumulator
+	stopped      bool
+
+	// auditFailed is owned by the supervisor goroutine and persists across
+	// provider reloads so an incomplete bounded scan on a replacement worker
+	// cannot clear an unresolved audit error before clean discovery finishes.
+	auditFailed map[parser.AgentType]struct{}
 
 	batchWake chan struct{}
 	reloadCh  chan struct{}
@@ -143,6 +151,8 @@ func newDaemonRawSync(
 		openRuntime:         opts.OpenRuntime,
 		startOwnedWatcher:   opts.StartOwnedWatcher,
 		batches:             syncpkg.NewWatchBatchAccumulator(nil),
+		retryBatches:        syncpkg.NewWatchBatchAccumulator(nil),
+		auditFailed:         make(map[parser.AgentType]struct{}),
 		batchWake:           make(chan struct{}, 1),
 		reloadCh:            make(chan struct{}, 1),
 	}
@@ -232,11 +242,23 @@ func (d *daemonRawSync) takeObservedBatch() (syncpkg.WatchBatch, bool) {
 	return d.batches.Take()
 }
 
+func (d *daemonRawSync) takeRetryBatch() (syncpkg.WatchBatch, bool) {
+	d.batchMu.Lock()
+	defer d.batchMu.Unlock()
+	return d.retryBatches.Take()
+}
+
+func (d *daemonRawSync) retryBatchesEmpty() bool {
+	d.batchMu.Lock()
+	defer d.batchMu.Unlock()
+	return d.retryBatches.Empty()
+}
+
 func (d *daemonRawSync) retainRetryBatch(batch syncpkg.WatchBatch) {
 	d.batchMu.Lock()
 	defer d.batchMu.Unlock()
 	if !d.stopped {
-		d.batches.Add(rawSyncWatchRetryBatch(batch))
+		d.retryBatches.Add(rawSyncWatchRetryBatch(batch))
 	}
 }
 
@@ -338,6 +360,8 @@ func (d *daemonRawSync) openWithBackoff(
 					lastLogged = reason
 				}
 			case errors.Is(openErr, errNoRawCaptureProviders):
+				clear(d.auditFailed)
+				d.board.ClearAuditError()
 				reason := errNoRawCaptureProviders.Error()
 				d.board.SetState(rawwatch.StateConfigError, reason)
 				d.board.RecordError(reason)
@@ -418,24 +442,39 @@ func (d *daemonRawSync) runActive(
 		return errors.Is(err, rawwatch.ErrUpload) || rawclient.AsAPIError(err, &apiErr)
 	}
 
-	clearCaptureErrors := func(kind rawSyncStepKind, auditComplete bool) {
-		switch kind {
-		case stepAudit:
-			if auditComplete {
-				d.board.ClearAuditError()
+	reconcileAuditFailures := func(res rawwatch.AuditAllResult, captureFailed bool) {
+		// Retire failures for providers that were removed or disabled on reload.
+		for provider := range d.auditFailed {
+			if provider != "" && len(res.Providers) > 0 && !slices.Contains(res.Providers, provider) {
+				delete(d.auditFailed, provider)
+			}
+		}
+		for _, provider := range res.CompletedProviders {
+			delete(d.auditFailed, provider)
+		}
+		if captureFailed {
+			d.auditFailed[res.FailedProvider] = struct{}{}
+			return
+		}
+		// When a fake/custom runtime reports no per-provider names, a clean
+		// pass with empty FailedProvider clears the unnamed sentinel only if
+		// CompletedProviders matched (or no Providers list was supplied).
+		if _, hasUnnamed := d.auditFailed[""]; hasUnnamed && len(res.CompletedProviders) > 0 {
+			delete(d.auditFailed, "")
+		}
+		if len(d.auditFailed) == 0 {
+			d.board.ClearAuditError()
+			if d.retryBatchesEmpty() {
 				d.board.ClearCaptureError()
 			}
-		case stepBatch:
-			d.board.ClearCaptureError()
-		case stepDrain:
 		}
 	}
 
-	runStep := func(op string, kind rawSyncStepKind, fn func(context.Context) (bool, error)) error {
-		var auditComplete bool
+	runStep := func(op string, kind rawSyncStepKind, fn func(context.Context) (rawwatch.AuditAllResult, error)) error {
+		var auditRes rawwatch.AuditAllResult
 		var stepErr error
 		d.withWork(func() {
-			auditComplete, stepErr = fn(ctx)
+			auditRes, stepErr = fn(ctx)
 		})
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -446,19 +485,32 @@ func (d *daemonRawSync) runActive(
 				reason = op + " failed"
 			}
 			log.Printf("warning: daemon raw-sync %s failed: %s", op, reason)
-			if kind == stepDrain || isUploadFailure(stepErr) {
+			switch {
+			case kind == stepDrain || isUploadFailure(stepErr):
 				d.board.RecordError(reason)
 				// Capture itself finished and only the trailing upload drain
-				// failed, so clear the corresponding local capture error when
-				// its discovery pass actually completed.
-				clearCaptureErrors(kind, auditComplete)
-			} else if kind == stepAudit {
+				// failed, so retire local capture/audit errors if covered.
+				if kind == stepAudit {
+					reconcileAuditFailures(auditRes, false)
+				} else if kind == stepBatch && d.retryBatchesEmpty() {
+					d.board.ClearCaptureError()
+				}
+			case kind == stepAudit:
+				reconcileAuditFailures(auditRes, true)
 				d.board.RecordAuditError(reason)
-			} else {
+			case kind == stepBatch:
 				d.board.RecordCaptureError(reason)
 			}
 		} else {
-			clearCaptureErrors(kind, auditComplete)
+			switch kind {
+			case stepAudit:
+				reconcileAuditFailures(auditRes, false)
+			case stepBatch:
+				if d.retryBatchesEmpty() {
+					d.board.ClearCaptureError()
+				}
+			case stepDrain:
+			}
 		}
 		if cs, err := rt.ClientSummary(ctx); err == nil {
 			d.board.UpdateCheckpoint(cs)
@@ -525,8 +577,8 @@ func (d *daemonRawSync) runActive(
 			if !ok {
 				continue
 			}
-			if err := runStep("watch batch", stepBatch, func(ctx context.Context) (bool, error) {
-				return true, rt.HandleBatch(ctx, batch)
+			if err := runStep("watch batch", stepBatch, func(ctx context.Context) (rawwatch.AuditAllResult, error) {
+				return rawwatch.AuditAllResult{}, rt.HandleBatch(ctx, batch)
 			}); err != nil && ctx.Err() == nil {
 				d.retainRetryBatch(batch)
 			}
@@ -538,10 +590,9 @@ func (d *daemonRawSync) runActive(
 					log.Printf("warning: daemon raw-sync watcher registration retry failed%s", rawSyncErrorSuffix(err))
 				}
 			}
-			if batch, ok := d.takeObservedBatch(); ok {
-				stopDebounce()
-				err := runStep("watch retry", stepBatch, func(ctx context.Context) (bool, error) {
-					return true, rt.HandleBatch(ctx, batch)
+			if batch, ok := d.takeRetryBatch(); ok {
+				err := runStep("watch retry", stepBatch, func(ctx context.Context) (rawwatch.AuditAllResult, error) {
+					return rawwatch.AuditAllResult{}, rt.HandleBatch(ctx, batch)
 				})
 				if err != nil && ctx.Err() == nil {
 					d.retainRetryBatch(batch)
@@ -549,15 +600,15 @@ func (d *daemonRawSync) runActive(
 					// drain already-queued generations so one unreadable file
 					// cannot starve uploads of other sources.
 					if !isUploadFailure(err) {
-						_ = runStep("upload retry", stepDrain, func(ctx context.Context) (bool, error) {
-							return true, rt.Drain(ctx)
+						_ = runStep("upload retry", stepDrain, func(ctx context.Context) (rawwatch.AuditAllResult, error) {
+							return rawwatch.AuditAllResult{}, rt.Drain(ctx)
 						})
 					}
 				}
 				continue
 			}
-			_ = runStep("upload retry", stepDrain, func(ctx context.Context) (bool, error) {
-				return true, rt.Drain(ctx)
+			_ = runStep("upload retry", stepDrain, func(ctx context.Context) (rawwatch.AuditAllResult, error) {
+				return rawwatch.AuditAllResult{}, rt.Drain(ctx)
 			})
 		}
 	}

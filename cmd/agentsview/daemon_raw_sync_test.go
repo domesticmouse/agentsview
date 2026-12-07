@@ -41,8 +41,11 @@ type fakeDaemonRawSyncRuntime struct {
 	closed          bool
 	auditErr        error
 	auditIncomplete bool
+	auditProviders  []parser.AgentType
+	auditFailedProv parser.AgentType
 	drainErr        error
 	batchErr        error
+	batchErrFn      func(syncpkg.WatchBatch) error
 	status          rawcheckpoint.ClientStatus
 	onAudit         func()
 	onDrain         func()
@@ -56,9 +59,13 @@ func (f *fakeDaemonRawSyncRuntime) HandleBatch(_ context.Context, batch syncpkg.
 	f.mu.Lock()
 	f.batches = append(f.batches, batch)
 	err := f.batchErr
+	errFn := f.batchErrFn
 	onBatch := f.onBatch
 	ch := f.handleCalled
 	f.mu.Unlock()
+	if errFn != nil {
+		err = errFn(batch)
+	}
 	if onBatch != nil {
 		onBatch(batch)
 	}
@@ -68,17 +75,31 @@ func (f *fakeDaemonRawSyncRuntime) HandleBatch(_ context.Context, batch syncpkg.
 	return err
 }
 
-func (f *fakeDaemonRawSyncRuntime) AuditAllStatus(context.Context) (bool, error) {
+func (f *fakeDaemonRawSyncRuntime) AuditAllStatus(context.Context) (rawwatch.AuditAllResult, error) {
 	f.mu.Lock()
 	f.audits++
 	err := f.auditErr
-	complete := err == nil && !f.auditIncomplete
+	providers := f.auditProviders
+	if len(providers) == 0 {
+		providers = []parser.AgentType{parser.AgentClaude}
+	}
+	failedProv := f.auditFailedProv
+	if failedProv == "" && err != nil {
+		failedProv = providers[0]
+	}
+	res := rawwatch.AuditAllResult{
+		Providers:      providers,
+		FailedProvider: failedProv,
+	}
+	if err == nil && !f.auditIncomplete {
+		res.CompletedProviders = providers
+	}
 	onAudit := f.onAudit
 	f.mu.Unlock()
 	if onAudit != nil {
 		onAudit()
 	}
-	return complete, err
+	return res, err
 }
 
 func (f *fakeDaemonRawSyncRuntime) Drain(context.Context) error {
@@ -1033,4 +1054,212 @@ func TestDaemonRawSyncOutboxCapacityDegradationReportsErrorNotUpToDate(t *testin
 
 		runner.Stop()
 	})
+}
+
+func TestDaemonRawSyncReloadPreservesAuditFailureUntilCompleteAndRetiresDisabledProvider(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "")
+
+		dir := t.TempDir()
+		credPath := writePrivateRawSyncCredential(t, dir, "avdc_reload_audit")
+		cfg := config.Config{
+			DataDir: dir,
+			RawSync: config.RawSyncConfig{
+				Upload:         true,
+				Server:         "https://hub.example.test",
+				DeviceID:       "dev-reload-audit",
+				CredentialFile: credPath,
+			},
+		}
+
+		board := rawwatch.NewStatusBoard(true)
+		var openCount atomic.Int32
+		firstRT := &fakeDaemonRawSyncRuntime{
+			status:          rawcheckpoint.ClientStatus{DeviceID: "dev-reload-audit"},
+			auditProviders:  []parser.AgentType{parser.AgentClaude, parser.AgentCodex},
+			auditFailedProv: parser.AgentClaude,
+			auditErr:        &os.PathError{Op: "open", Path: "/private/unreadable.jsonl", Err: os.ErrPermission},
+		}
+		secondRT := &fakeDaemonRawSyncRuntime{
+			status:          rawcheckpoint.ClientStatus{DeviceID: "dev-reload-audit"},
+			auditProviders:  []parser.AgentType{parser.AgentClaude, parser.AgentCodex},
+			auditIncomplete: true,
+		}
+		thirdRT := &fakeDaemonRawSyncRuntime{
+			status:         rawcheckpoint.ClientStatus{DeviceID: "dev-reload-audit"},
+			auditProviders: []parser.AgentType{parser.AgentCodex},
+		}
+
+		runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+			SharedWatcher: true,
+			Debounce:      time.Second,
+			AuditInterval: 15 * time.Minute,
+			RetryInterval: time.Minute,
+			OpenRuntime: func(context.Context, config.Config, rawSyncConnection, int) (daemonRawSyncRuntime, error) {
+				switch openCount.Add(1) {
+				case 1:
+					return firstRT, nil
+				case 2:
+					return secondRT, nil
+				default:
+					return thirdRT, nil
+				}
+			},
+		})
+
+		runner.Start(t.Context())
+		synctest.Wait()
+		snap := board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State)
+		assert.Equal(t, "permission denied", snap.LastError)
+
+		// Reload spawns secondRT whose first bounded scan stops at its work
+		// limit (incomplete). The audit failure recorded before reload must
+		// NOT disappear on the replacement worker.
+		runner.Reload(cfg)
+		synctest.Wait()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State,
+			"reload with incomplete bounded audit must preserve prior audit error")
+		assert.Equal(t, "permission denied", snap.LastError)
+
+		// Reloading with the failing provider disabled retires its error cleanly.
+		runner.Reload(cfg)
+		synctest.Wait()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateRunning, snap.State,
+			"disabling the failing provider on reload must retire its audit error")
+		assert.Empty(t, snap.LastError)
+
+		runner.Stop()
+	})
+}
+
+func TestDaemonRawSyncFailedCaptureRetryDoesNotBlockFreshEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "")
+
+		dir := t.TempDir()
+		credPath := writePrivateRawSyncCredential(t, dir, "avdc_retry_iso")
+		cfg := config.Config{
+			DataDir: dir,
+			RawSync: config.RawSyncConfig{
+				Upload:         true,
+				Server:         "https://hub.example.test",
+				DeviceID:       "dev-retry-iso",
+				CredentialFile: credPath,
+			},
+		}
+
+		board := rawwatch.NewStatusBoard(true)
+		var brokenUnreadable atomic.Bool
+		brokenUnreadable.Store(true)
+		rt := &fakeDaemonRawSyncRuntime{
+			status: rawcheckpoint.ClientStatus{DeviceID: "dev-retry-iso"},
+			batchErrFn: func(batch syncpkg.WatchBatch) error {
+				for _, p := range batch.Paths {
+					if p == "/sessions/a-broken.jsonl" && brokenUnreadable.Load() {
+						return &os.PathError{Op: "open", Path: p, Err: os.ErrPermission}
+					}
+				}
+				return nil
+			},
+		}
+
+		runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+			SharedWatcher: true,
+			Debounce:      2 * time.Second,
+			AuditInterval: time.Hour,
+			RetryInterval: time.Minute,
+			OpenRuntime: func(context.Context, config.Config, rawSyncConnection, int) (daemonRawSyncRuntime, error) {
+				return rt, nil
+			},
+		})
+
+		runner.Start(t.Context())
+		synctest.Wait()
+
+		// Step 1: unreadable file fails capture and enters the separate retry queue.
+		runner.ObserveBatch(syncpkg.WatchBatch{Paths: []string{"/sessions/a-broken.jsonl"}})
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		snap := board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State)
+		assert.Equal(t, "permission denied", snap.LastError)
+
+		// Step 2: a fresh change to an unrelated file arrives and must be
+		// dispatched independently without merging the broken path, AND must
+		// NOT clear the capture error while the broken retry is still pending.
+		runner.ObserveBatch(syncpkg.WatchBatch{Paths: []string{"/sessions/z-healthy.jsonl"}})
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+
+		rt.mu.Lock()
+		require.Len(t, rt.batches, 2)
+		assert.Equal(t, []string{"/sessions/z-healthy.jsonl"}, rt.batches[1].Paths,
+			"fresh event must not merge with retained broken capture retry")
+		rt.mu.Unlock()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State,
+			"fresh batch success must not clear capture error while broken retry remains")
+
+		// Step 3: once the broken file recovers, the retry tick clears the error.
+		brokenUnreadable.Store(false)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateRunning, snap.State)
+		assert.Empty(t, snap.LastError)
+
+		runner.Stop()
+	})
+}
+
+func TestMergeExtraWatchRootsIncludesHermesStateDBHomeWithoutLocalArchiveScope(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "hermes-home")
+	transcripts := filepath.Join(base, "transcripts")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	require.NoError(t, os.MkdirAll(transcripts, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "state.db"), []byte("sqlite"), 0o600))
+	sessionsLink := filepath.Join(home, "sessions")
+	if err := os.Symlink(transcripts, sessionsLink); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	cfg := config.Config{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentHermes: {transcripts},
+		},
+		ProviderMetadata: map[parser.AgentType]map[string][]string{
+			parser.AgentHermes: {
+				transcripts: {sessionsLink},
+			},
+		},
+		RawSync: config.RawSyncConfig{Upload: true},
+	}
+
+	localRoots, _, _, _ := collectWatchRoots(cfg)
+	_, rawRoots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	require.NoError(t, err)
+	merged := mergeExtraWatchRoots(localRoots, rawRoots)
+
+	var foundHome bool
+	var foundTranscripts bool
+	for _, r := range merged {
+		switch filepath.Clean(r.path) {
+		case filepath.Clean(home):
+			foundHome = true
+			assert.Empty(t, r.scopes, "raw-sync-only Hermes home must not alter local archive scopes")
+		case filepath.Clean(transcripts):
+			foundTranscripts = true
+			assert.NotEmpty(t, r.scopes)
+		}
+	}
+	assert.True(t, foundHome, "shared watcher must include Hermes home for state.db changes")
+	assert.True(t, foundTranscripts, "shared watcher must preserve local transcripts watch root")
 }

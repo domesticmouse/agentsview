@@ -548,3 +548,45 @@ func TestWorkerAuditSkipsMissingProviderRootAndContinues(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 }
+
+func TestWorkerAuditAllStatusRequiresCompleteDiscoveryToMarkProviderCompleted(t *testing.T) {
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(
+		t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{
+			SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	healthyRoot := t.TempDir()
+	unavailableRoot := filepath.Join(t.TempDir(), "unreadable-root")
+	require.NoError(t, os.MkdirAll(unavailableRoot, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(healthyRoot, "a.jsonl"), []byte("a\n"), 0o600))
+
+	provider := &partialAuditProvider{
+		auditProvider:   newAuditProvider(healthyRoot),
+		roots:           []string{healthyRoot, unavailableRoot},
+		unavailableRoot: unavailableRoot,
+	}
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 16)
+	t.Cleanup(auditor.Close)
+	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, nil)
+
+	// Incomplete discovery (one root unreadable -> DiscoveryIncompleteError)
+	// finishes the pass without returning an error, but must NOT mark the
+	// provider completed so prior audit failures stay visible.
+	res, err := worker.AuditAllStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, res.Providers)
+	assert.Empty(t, res.CompletedProviders)
+
+	// Once the unavailable root recovers, discovery finishes cleanly and marks
+	// the provider completed.
+	provider.unavailableRoot = ""
+	res, err = worker.AuditAllStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, res.CompletedProviders)
+}

@@ -30,12 +30,20 @@ type generationUploader interface {
 // Worker serializes watcher capture, audit, and upload work so hosted raw mode
 // has one bounded laptop-side work stream.
 type Worker struct {
-	mu          sync.Mutex
-	providers   []parser.Provider
-	capturer    *rawcapture.Capturer
-	auditor     *Auditor
-	uploader    generationUploader
-	auditFailed map[parser.AgentType]struct{}
+	mu        sync.Mutex
+	providers []parser.Provider
+	capturer  *rawcapture.Capturer
+	auditor   *Auditor
+	uploader  generationUploader
+}
+
+// AuditAllResult reports per-provider discovery completion across one bounded
+// AuditAllStatus pass so callers can retire prior audit errors only after clean
+// complete discovery and drop errors for providers removed on reload.
+type AuditAllResult struct {
+	Providers          []parser.AgentType
+	CompletedProviders []parser.AgentType
+	FailedProvider     parser.AgentType
 }
 
 type fullAuditStatus struct {
@@ -165,17 +173,16 @@ func (w *Worker) AuditAll(ctx context.Context) error {
 }
 
 // AuditAllStatus runs one bounded repair pass per supported provider and drains
-// any newly ready generations. It returns auditComplete=true only when no
-// provider still has an unresolved prior audit failure waiting for a full
-// discovery pass to finish.
-func (w *Worker) AuditAllStatus(ctx context.Context) (bool, error) {
+// any newly ready generations. The returned AuditAllResult lists active
+// providers and those whose discovery pass finished cleanly and completely.
+func (w *Worker) AuditAllStatus(ctx context.Context) (AuditAllResult, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	complete, err := w.auditAllWithStatusLocked(ctx)
+	result, err := w.auditAllWithStatusLocked(ctx)
 	if err != nil {
-		return false, err
+		return result, err
 	}
-	return complete, w.drainLocked(ctx)
+	return result, w.drainLocked(ctx)
 }
 
 // Drain uploads all currently ready generations until the durable retry fence
@@ -191,7 +198,14 @@ func (w *Worker) auditAllLocked(ctx context.Context) error {
 	return err
 }
 
-func (w *Worker) auditAllWithStatusLocked(ctx context.Context) (bool, error) {
+func (w *Worker) auditAllWithStatusLocked(ctx context.Context) (AuditAllResult, error) {
+	var out AuditAllResult
+	for _, provider := range w.providers {
+		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
+			continue
+		}
+		out.Providers = append(out.Providers, provider.Definition().Type)
+	}
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
@@ -199,17 +213,14 @@ func (w *Worker) auditAllWithStatusLocked(ctx context.Context) (bool, error) {
 		typ := provider.Definition().Type
 		res, err := w.auditor.AuditProvider(ctx, provider)
 		if err != nil {
-			if w.auditFailed == nil {
-				w.auditFailed = make(map[parser.AgentType]struct{})
-			}
-			w.auditFailed[typ] = struct{}{}
-			return false, fmt.Errorf("rawwatch: audit %s: %w", typ, err)
+			out.FailedProvider = typ
+			return out, fmt.Errorf("rawwatch: audit %s: %w", typ, err)
 		}
-		if res.PassFinished && res.Degraded == 0 {
-			delete(w.auditFailed, typ)
+		if res.PassFinished && res.DiscoveryComplete && res.Degraded == 0 && res.Changed == 0 {
+			out.CompletedProviders = append(out.CompletedProviders, typ)
 		}
 	}
-	return len(w.auditFailed) == 0, nil
+	return out, nil
 }
 
 func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, error) {

@@ -874,6 +874,14 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 	d.mu.Lock()
 	onObserved := d.onObservedBatch
 	d.mu.Unlock()
+	var rawRoots []agentsync.WatchRoot
+	if onObserved != nil && cfg.RawSyncUploadEnabled() {
+		var err error
+		_, rawRoots, err = rawSyncProvidersAndRoots(d.ctx, cfg)
+		if err != nil && d.ctx.Err() == nil {
+			log.Printf("warning: daemon raw-sync watch roots unavailable%s; periodic audit remains active", rawSyncErrorSuffix(err))
+		}
+	}
 	poller := newUnwatchedPollCoordinator(d.ctx, d.engine, d.idleTracker, d.collectionGap)
 	watcher := startFileWatcher(
 		cfg, cfg.BackgroundSyncFloor(), d.engine, d.syncWatchBatch,
@@ -898,6 +906,7 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 			},
 			OnPollingReleased: poller.RemoveObligation,
 		},
+		rawRoots...,
 	)
 	return &ingestionWatchers{
 		stopWatcher:   watcher.stop,

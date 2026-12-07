@@ -2889,9 +2889,13 @@ type fileWatcher struct {
 func startFileWatcher(
 	cfg config.Config, minInterval time.Duration, engine *sync.Engine,
 	onChange sync.WatchCallback, options sync.WatcherOptions,
+	extraRoots ...sync.WatchRoot,
 ) fileWatcher {
 	t := time.Now()
 	roots, unwatchedDirs, symlinkGatedDirs, persistentDirAgents := collectWatchRoots(cfg)
+	if len(extraRoots) > 0 {
+		roots = mergeExtraWatchRoots(roots, extraRoots)
+	}
 	if engine != nil {
 		options.LivePathHandoffs = true
 	}
@@ -3443,6 +3447,47 @@ func (r watchRoot) pollingScopesForDirs(dirs []string) []pollingScope {
 		}
 	}
 	return scopes
+}
+
+// mergeExtraWatchRoots folds additional observer-only roots (such as
+// raw-capture roots that differ from local archive roots, e.g. a Hermes home
+// holding state.db beside a symlinked sessions directory) into the shared OS
+// watcher plan without altering local archive sync scopes or polling
+// obligations.
+func mergeExtraWatchRoots(roots []watchRoot, extra []sync.WatchRoot) []watchRoot {
+	merged := make([]watchRoot, len(roots), len(roots)+len(extra))
+	copy(merged, roots)
+	rootIndexes := make(map[string]int, len(merged))
+	for i, r := range merged {
+		rootIndexes[filepath.Clean(r.path)] = i
+	}
+	for _, add := range extra {
+		path := filepath.Clean(add.Path)
+		if path == "" || path == "." {
+			continue
+		}
+		if idx, ok := rootIndexes[path]; ok && idx >= 0 && idx < len(merged) {
+			merged[idx].maxDepth = sync.MergeWatchDepth(
+				merged[idx].recursive, merged[idx].maxDepth,
+				add.Recursive, add.MaxDepth,
+			)
+			merged[idx].extraDirectories = sync.MergeExtraDirectories(
+				merged[idx].extraDirectories, add.ExtraDirectories,
+			)
+			merged[idx].recursive = merged[idx].recursive || add.Recursive
+			merged[idx].exists = merged[idx].exists || add.Exists
+			continue
+		}
+		rootIndexes[path] = len(merged)
+		merged = append(merged, watchRoot{
+			path:             path,
+			recursive:        add.Recursive,
+			maxDepth:         sync.MergeWatchDepth(add.Recursive, add.MaxDepth, false, 0),
+			extraDirectories: sync.MergeExtraDirectories(nil, add.ExtraDirectories),
+			exists:           add.Exists,
+		})
+	}
+	return merged
 }
 
 // collectWatchRoots resolves the configured watch plan. symlinkGatedDirs maps

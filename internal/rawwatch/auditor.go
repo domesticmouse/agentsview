@@ -16,17 +16,18 @@ import (
 
 // AuditResult summarizes bounded work for one provider pass.
 type AuditResult struct {
-	Candidates     int
-	Changed        int
-	Unsupported    int
-	PassFinished   bool
-	Visited        int
-	Captured       int
-	Unchanged      int
-	Tombstoned     int
-	Degraded       int
-	Complete       bool
-	omittedSources bool
+	Candidates        int
+	Changed           int
+	Unsupported       int
+	PassFinished      bool
+	DiscoveryComplete bool
+	Visited           int
+	Captured          int
+	Unchanged         int
+	Tombstoned        int
+	Degraded          int
+	Complete          bool
+	omittedSources    bool
 }
 
 // Auditor rotates capture work and repairs sources missed by watcher events.
@@ -384,6 +385,7 @@ func (a *Auditor) finishDiscoveryScan(
 			scan.checkedAfter++
 		}
 		result.PassFinished = true
+		result.DiscoveryComplete = event.complete && event.err == nil
 		result.Complete = event.complete && event.err == nil && !scan.failed
 		result.omittedSources = (scan.rejected && event.complete && event.err == nil) ||
 			parser.OnlyRawCaptureOmissions(event.err)
@@ -410,6 +412,7 @@ func (a *Auditor) finishDiscoveryScan(
 		}
 	}
 	result.PassFinished = true
+	result.DiscoveryComplete = discoveryComplete
 	result.Complete = discoveryComplete && !scan.rejected
 	if discoveryComplete {
 		for _, checkpoint := range scan.known {
