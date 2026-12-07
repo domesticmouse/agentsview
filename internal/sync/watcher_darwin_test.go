@@ -1466,14 +1466,35 @@ func TestDarwinWatcherObserverOnlyRootRecreationResumesDelivery(t *testing.T) {
 			backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
 			require.NoError(t, err)
 			var pollingCount atomic.Int32
-			backend.bindPollingOwnership(
-				func(PollingObligation) error {
-					pollingCount.Add(1)
+			var pollingReleaseCount atomic.Int32
+			batches := make(chan WatchBatch, 32)
+			watcher, err := newWatcherWithBackendOptions(
+				500*time.Millisecond,
+				20*time.Millisecond,
+				func(_ context.Context, batch WatchBatch) error {
+					batches <- batch
 					return nil
 				},
-				func(string) error { return nil },
+				backend,
+				defaultWatchBatchMaxEntries,
+				defaultWatchBatchMaxPathBytes,
+				WatcherOptions{
+					OnPollingRequired: func(PollingObligation) error {
+						pollingCount.Add(1)
+						return nil
+					},
+					OnPollingReleased: func(string) error {
+						pollingReleaseCount.Add(1)
+						return nil
+					},
+					OnCoverageDegraded: func([]string) error {
+						pollingCount.Add(1)
+						return nil
+					},
+				},
 			)
-			watcher, batches := newDarwinTestWatcherWithBackend(t, backend)
+			require.NoError(t, err)
+			t.Cleanup(watcher.Stop)
 			results := watcher.RegisterRoots([]WatchRoot{{
 				Path:      root,
 				Recursive: recursive,
@@ -1506,6 +1527,7 @@ func TestDarwinWatcherObserverOnlyRootRecreationResumesDelivery(t *testing.T) {
 				return slices.Contains(batch.Paths, second)
 			})
 			assert.Zero(t, pollingCount.Load(), "observer-only root must not register local polling obligations")
+			assert.Zero(t, pollingReleaseCount.Load(), "observer-only root must not release local polling obligations")
 		})
 	}
 }
