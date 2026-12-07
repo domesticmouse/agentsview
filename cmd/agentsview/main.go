@@ -620,10 +620,14 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		case cfg.NoSync:
 			rawSyncBoard.SetState(rawwatch.StateOffNoSync, "raw sync upload is off because --no-sync is set")
 		default:
-			rawSyncRunner = newDaemonRawSync(cfg, rawSyncBoard, daemonRawSyncOptions{
+			rawSyncOpts := daemonRawSyncOptions{
 				SharedWatcher: ingestion != nil,
 				IdleTracker:   idleTracker,
-			})
+			}
+			if ingestion != nil {
+				rawSyncOpts.WaitWatchers = ingestion.WatchersReady()
+			}
+			rawSyncRunner = newDaemonRawSync(cfg, rawSyncBoard, rawSyncOpts)
 			if ingestion != nil {
 				ingestion.SetRawSyncObserver(rawSyncRunner.ObserveBatch, rawSyncRunner.Reload)
 			}

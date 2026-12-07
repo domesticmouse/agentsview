@@ -1453,6 +1453,63 @@ func TestDarwinWatcherRootShallowRenameAndRecreation(t *testing.T) {
 	})
 }
 
+func TestDarwinWatcherObserverOnlyRootRecreationResumesDelivery(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		name := "shallow"
+		if recursive {
+			name = "recursive"
+		}
+		t.Run(name, func(t *testing.T) {
+			ancestor := t.TempDir()
+			root := filepath.Join(ancestor, "hermes-home")
+			require.NoError(t, os.Mkdir(root, 0o700))
+			backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
+			require.NoError(t, err)
+			var pollingCount atomic.Int32
+			backend.bindPollingOwnership(
+				func(PollingObligation) error {
+					pollingCount.Add(1)
+					return nil
+				},
+				func(string) error { return nil },
+			)
+			watcher, batches := newDarwinTestWatcherWithBackend(t, backend)
+			results := watcher.RegisterRoots([]WatchRoot{{
+				Path:      root,
+				Recursive: recursive,
+				Exists:    true,
+			}}, 10)
+			require.Equal(t, RecursiveWatchResult{Watched: 1}, results[0])
+			rootOpen := backend.logical[root].open.Load
+			require.NoError(t, watcher.Start())
+
+			first := filepath.Join(root, "state.db")
+			require.NoError(t, os.WriteFile(first, []byte("v1"), 0o600))
+			waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
+				return slices.Contains(batch.Paths, first)
+			})
+
+			require.NoError(t, os.RemoveAll(root))
+			waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
+				return slices.Contains(batch.ReconcileRoots, root)
+			})
+
+			require.NoError(t, os.Mkdir(root, 0o700))
+			waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
+				return slices.Contains(batch.ReconcileRoots, root)
+			})
+			require.Eventually(t, rootOpen, 5*time.Second, time.Millisecond)
+
+			second := filepath.Join(root, "state.db")
+			require.NoError(t, os.WriteFile(second, []byte("v2"), 0o600))
+			waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
+				return slices.Contains(batch.Paths, second)
+			})
+			assert.Zero(t, pollingCount.Load(), "observer-only root must not register local polling obligations")
+		})
+	}
+}
+
 func TestDarwinWatcherNativeCallbackDoesNotWaitForLifecycleLock(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))

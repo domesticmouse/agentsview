@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -559,34 +560,180 @@ func TestWorkerAuditAllStatusRequiresCompleteDiscoveryToMarkProviderCompleted(t 
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.EnsureDevice(t.Context(), "device-a"))
 
 	healthyRoot := t.TempDir()
 	unavailableRoot := filepath.Join(t.TempDir(), "unreadable-root")
 	require.NoError(t, os.MkdirAll(unavailableRoot, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(healthyRoot, "a.jsonl"), []byte("a\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(healthyRoot, "b.jsonl"), []byte("b\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(healthyRoot, "c.jsonl"), []byte("c\n"), 0o600))
 
 	provider := &partialAuditProvider{
 		auditProvider:   newAuditProvider(healthyRoot),
 		roots:           []string{healthyRoot, unavailableRoot},
 		unavailableRoot: unavailableRoot,
 	}
+	transport := &recordingRawUploadTransport{}
 	capturer := rawcapture.New(store)
-	auditor := NewAuditor(store, capturer, 16)
+	auditor := NewAuditor(store, capturer, 2)
 	t.Cleanup(auditor.Close)
-	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, nil)
+	worker := NewWorker(
+		[]parser.Provider{provider}, capturer, auditor,
+		rawupload.New(store, transport, "device-a"),
+	)
 
-	// Incomplete discovery (one root unreadable -> DiscoveryIncompleteError)
-	// finishes the pass without returning an error, but must NOT mark the
-	// provider completed so prior audit failures stay visible.
-	res, err := worker.AuditAllStatus(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, res.Providers)
-	assert.Empty(t, res.CompletedProviders)
+	// Run bounded chunks until the pass finishes with incomplete discovery:
+	// earlier scan-limit pauses must NOT report a discovery failure while
+	// independent uploads continue; the terminal incomplete discovery chunk
+	// must surface FailedProviders + ErrDiscoveryIncomplete and leave
+	// CompletedProviders empty.
+	var sawCleanPause bool
+	var sawDiscoveryFailure bool
+	for range 8 {
+		res, auditErr := worker.AuditAllStatus(t.Context())
+		require.NoError(t, auditErr)
+		assert.Equal(t, []parser.AgentType{parser.AgentClaude}, res.Providers)
+		assert.Empty(t, res.CompletedProviders)
+		if res.SoftError == nil {
+			sawCleanPause = true
+			assert.Empty(t, res.FailedProviders)
+			continue
+		}
+		assert.Equal(t, []parser.AgentType{parser.AgentClaude}, res.FailedProviders)
+		require.ErrorIs(t, res.SoftError, ErrDiscoveryIncomplete)
+		sawDiscoveryFailure = true
+		break
+	}
+	assert.True(t, sawCleanPause, "bounded scan-limit pauses must be exempt from discovery failure")
+	assert.True(t, sawDiscoveryFailure, "incomplete discovery must report FailedProviders and ErrDiscoveryIncomplete")
+	assert.Equal(t, 3, transport.commits, "independent uploads continue despite bounded pauses and incomplete discovery")
 
-	// Once the unavailable root recovers, discovery finishes cleanly and marks
-	// the provider completed.
+	// Once the unavailable root recovers, a clean complete discovery pass marks
+	// the provider completed with no soft error.
 	provider.unavailableRoot = ""
-	res, err = worker.AuditAllStatus(t.Context())
+	var completed []parser.AgentType
+	for range 8 {
+		res, auditErr := worker.AuditAllStatus(t.Context())
+		require.NoError(t, auditErr)
+		assert.Empty(t, res.FailedProviders)
+		require.NoError(t, res.SoftError)
+		if len(res.CompletedProviders) > 0 {
+			completed = res.CompletedProviders
+			break
+		}
+	}
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, completed)
+}
+
+type oversizedMetadataAuditProvider struct {
+	*auditProvider
+	oversizedName string
+}
+
+func (p *oversizedMetadataAuditProvider) PlanRawCapture(
+	ctx context.Context,
+	source parser.SourceRef,
+) (parser.RawCapturePlan, error) {
+	if filepath.Base(source.DisplayPath) != p.oversizedName {
+		return p.auditProvider.PlanRawCapture(ctx, source)
+	}
+	// 3000 distinct 240-byte manifest paths pointing at the same small file
+	// exceed the 1 MiB canonical manifest byte limit while staying below the
+	// entry-count limit, triggering rawcapture.StatusRejected.
+	entries := make([]parser.RawCaptureEntry, 0, 3000)
+	for i := range 3000 {
+		prefix := fmt.Sprintf("entries/%06d_", i)
+		name := prefix + strings.Repeat("a", 240-len(prefix)) + ".jsonl"
+		entries = append(entries, parser.RawCaptureEntry{
+			Path:      name,
+			LocalPath: source.DisplayPath,
+		})
+	}
+	return parser.RawCapturePlan{
+		ConfiguredRoot: p.root,
+		CaptureRoot:    p.root,
+		SourceKey:      p.oversizedName,
+		Entries:        entries,
+	}, nil
+}
+
+func TestWorkerReportsCaptureRejectionsDuringAuditAndLiveBatch(t *testing.T) {
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(
+		t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{
+			SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 4 << 20,
+		},
+	)
 	require.NoError(t, err)
-	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, res.CompletedProviders)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.EnsureDevice(t.Context(), "device-a"))
+
+	root := t.TempDir()
+	oversizedPath := filepath.Join(root, "a-oversized.jsonl")
+	healthyPath := filepath.Join(root, "b-healthy.jsonl")
+	laterPath := filepath.Join(root, "c-healthy.jsonl")
+	require.NoError(t, os.WriteFile(oversizedPath, []byte("big-meta\n"), 0o600))
+	require.NoError(t, os.WriteFile(healthyPath, []byte("healthy\n"), 0o600))
+	require.NoError(t, os.WriteFile(laterPath, []byte("later\n"), 0o600))
+
+	provider := &oversizedMetadataAuditProvider{
+		auditProvider: newAuditProvider(root),
+		oversizedName: "a-oversized.jsonl",
+	}
+	transport := &recordingRawUploadTransport{}
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 2)
+	t.Cleanup(auditor.Close)
+	worker := NewWorker(
+		[]parser.Provider{provider}, capturer, auditor,
+		rawupload.New(store, transport, "device-a"),
+	)
+
+	// Live watch batch containing both an oversized source and a healthy sibling
+	// must report the rejection, still capture/upload the healthy sibling, and
+	// return err == nil so the sibling isn't blocked or retried endlessly.
+	batchRes, err := worker.HandleBatchStatus(t.Context(), syncpkg.WatchBatch{
+		Paths: []string{oversizedPath, healthyPath},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, batchRes.FailedProviders)
+	require.ErrorIs(t, batchRes.SoftError, ErrCaptureRejected)
+	assert.Equal(t, "capture rejected (source metadata exceeds limit)", ClassifyError(batchRes.SoftError))
+	assert.Equal(t, 1, transport.commits, "healthy sibling must still upload")
+
+	// Multi-chunk bounded audit (maxWork=2 across 3 files): across the entire
+	// scan (regardless of directory entry order), the oversized source reports
+	// ErrCaptureRejected, later healthy siblings still upload, and the finished
+	// pass must NOT mark the provider completed because scan.rejected is set.
+	var sawRejection bool
+	for range 6 {
+		res, auditErr := worker.AuditAllStatus(t.Context())
+		require.NoError(t, auditErr)
+		assert.Empty(t, res.CompletedProviders, "pass with a rejected source must never mark provider completed")
+		if res.SoftError != nil {
+			assert.Equal(t, []parser.AgentType{parser.AgentClaude}, res.FailedProviders)
+			require.ErrorIs(t, res.SoftError, ErrCaptureRejected)
+			sawRejection = true
+		}
+	}
+	assert.True(t, sawRejection, "bounded audit must report ErrCaptureRejected for the oversized source")
+	assert.Equal(t, 2, transport.commits, "later healthy sibling still uploads")
+
+	// Once the oversized source is removed, the next complete audit pass marks
+	// the provider completed cleanly.
+	require.NoError(t, os.Remove(oversizedPath))
+	var completed []parser.AgentType
+	for range 8 {
+		res, auditErr := worker.AuditAllStatus(t.Context())
+		require.NoError(t, auditErr)
+		if len(res.CompletedProviders) > 0 {
+			completed = res.CompletedProviders
+			assert.Empty(t, res.FailedProviders)
+			require.NoError(t, res.SoftError)
+			break
+		}
+	}
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, completed)
 }

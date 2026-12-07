@@ -341,6 +341,8 @@ func ClassifyError(err error) string {
 		return "source head conflict"
 	case errors.Is(err, rawupload.ErrPermanentFailure):
 		return "upload permanently rejected by server"
+	case errors.Is(err, ErrCaptureRejected):
+		return "capture rejected (source metadata exceeds limit)"
 	case errors.Is(err, ErrFullSyncIncomplete):
 		return "full audit incomplete"
 	case errors.Is(err, context.DeadlineExceeded):
@@ -377,6 +379,9 @@ func ClassifyError(err error) string {
 	}
 	if _, ok := errors.AsType[*os.PathError](err); ok {
 		return "local filesystem error"
+	}
+	if errors.Is(err, ErrDiscoveryIncomplete) {
+		return "source discovery incomplete"
 	}
 	return ""
 }

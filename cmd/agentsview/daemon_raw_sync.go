@@ -25,7 +25,7 @@ const (
 )
 
 type daemonRawSyncRuntime interface {
-	HandleBatch(context.Context, syncpkg.WatchBatch) error
+	HandleBatchStatus(context.Context, syncpkg.WatchBatch) (rawwatch.AuditAllResult, error)
 	AuditAllStatus(context.Context) (rawwatch.AuditAllResult, error)
 	Drain(context.Context) error
 	ClientSummary(context.Context) (rawcheckpoint.ClientStatus, error)
@@ -33,8 +33,8 @@ type daemonRawSyncRuntime interface {
 	Close() error
 }
 
-func (r *rawSyncRuntime) HandleBatch(ctx context.Context, batch syncpkg.WatchBatch) error {
-	return r.worker.HandleBatch(ctx, batch)
+func (r *rawSyncRuntime) HandleBatchStatus(ctx context.Context, batch syncpkg.WatchBatch) (rawwatch.AuditAllResult, error) {
+	return r.worker.HandleBatchStatus(ctx, batch)
 }
 
 func (r *rawSyncRuntime) AuditAllStatus(ctx context.Context) (rawwatch.AuditAllResult, error) {
@@ -55,6 +55,7 @@ func (r *rawSyncRuntime) Roots() []syncpkg.WatchRoot {
 
 type daemonRawSyncOptions struct {
 	SharedWatcher       bool
+	WaitWatchers        <-chan struct{}
 	IdleTracker         *server.IdleTracker
 	Debounce            time.Duration
 	AuditInterval       time.Duration
@@ -73,6 +74,7 @@ type daemonRawSync struct {
 	board         *rawwatch.StatusBoard
 	idleTracker   *server.IdleTracker
 	sharedWatcher bool
+	waitWatchers  <-chan struct{}
 
 	debounce            time.Duration
 	auditInterval       time.Duration
@@ -142,6 +144,7 @@ func newDaemonRawSync(
 		board:               board,
 		idleTracker:         opts.IdleTracker,
 		sharedWatcher:       opts.SharedWatcher,
+		waitWatchers:        opts.WaitWatchers,
 		debounce:            opts.Debounce,
 		auditInterval:       opts.AuditInterval,
 		retryInterval:       opts.RetryInterval,
@@ -442,7 +445,7 @@ func (d *daemonRawSync) runActive(
 		return errors.Is(err, rawwatch.ErrUpload) || rawclient.AsAPIError(err, &apiErr)
 	}
 
-	reconcileAuditFailures := func(res rawwatch.AuditAllResult, captureFailed bool) {
+	reconcileAuditFailures := func(res rawwatch.AuditAllResult, hardCaptureFailed bool) {
 		// Retire failures for providers that were removed or disabled on reload.
 		for provider := range d.auditFailed {
 			if provider != "" && len(res.Providers) > 0 && !slices.Contains(res.Providers, provider) {
@@ -452,21 +455,32 @@ func (d *daemonRawSync) runActive(
 		for _, provider := range res.CompletedProviders {
 			delete(d.auditFailed, provider)
 		}
-		if captureFailed {
-			d.auditFailed[res.FailedProvider] = struct{}{}
+		for _, provider := range res.FailedProviders {
+			d.auditFailed[provider] = struct{}{}
+		}
+		if hardCaptureFailed && len(res.FailedProviders) == 0 {
+			d.auditFailed[""] = struct{}{}
+		}
+		if res.SoftError != nil {
+			reason := rawwatch.ClassifyError(res.SoftError)
+			if reason == "" {
+				reason = "capture failed"
+			}
+			log.Printf("warning: daemon raw-sync capture incomplete: %s", reason)
+			d.board.RecordAuditError(reason)
+			return
+		}
+		if hardCaptureFailed {
 			return
 		}
 		// When a fake/custom runtime reports no per-provider names, a clean
-		// pass with empty FailedProvider clears the unnamed sentinel only if
-		// CompletedProviders matched (or no Providers list was supplied).
+		// pass with empty FailedProviders clears the unnamed sentinel only if
+		// CompletedProviders matched.
 		if _, hasUnnamed := d.auditFailed[""]; hasUnnamed && len(res.CompletedProviders) > 0 {
 			delete(d.auditFailed, "")
 		}
 		if len(d.auditFailed) == 0 {
 			d.board.ClearAuditError()
-			if d.retryBatchesEmpty() {
-				d.board.ClearCaptureError()
-			}
 		}
 	}
 
@@ -489,23 +503,30 @@ func (d *daemonRawSync) runActive(
 			case kind == stepDrain || isUploadFailure(stepErr):
 				d.board.RecordError(reason)
 				// Capture itself finished and only the trailing upload drain
-				// failed, so retire local capture/audit errors if covered.
-				if kind == stepAudit {
+				// failed, so reconcile audit/soft-rejection state and retire
+				// local capture errors when covered.
+				if kind == stepAudit || kind == stepBatch {
 					reconcileAuditFailures(auditRes, false)
-				} else if kind == stepBatch && d.retryBatchesEmpty() {
+				}
+				if (kind == stepBatch || (kind == stepAudit && len(d.auditFailed) == 0)) && d.retryBatchesEmpty() {
 					d.board.ClearCaptureError()
 				}
 			case kind == stepAudit:
 				reconcileAuditFailures(auditRes, true)
 				d.board.RecordAuditError(reason)
 			case kind == stepBatch:
+				reconcileAuditFailures(auditRes, false)
 				d.board.RecordCaptureError(reason)
 			}
 		} else {
 			switch kind {
 			case stepAudit:
 				reconcileAuditFailures(auditRes, false)
+				if len(d.auditFailed) == 0 && d.retryBatchesEmpty() {
+					d.board.ClearCaptureError()
+				}
 			case stepBatch:
+				reconcileAuditFailures(auditRes, false)
 				if d.retryBatchesEmpty() {
 					d.board.ClearCaptureError()
 				}
@@ -527,6 +548,20 @@ func (d *daemonRawSync) runActive(
 			}
 		}
 		return stepErr
+	}
+
+	// Wait for the daemon's shared watcher registration to finish before
+	// running the initial raw-capture scan so edits made after the scan begins
+	// cannot fall into a pre-registration blind spot. HTTP startup remains
+	// non-blocking because runActive executes on the supervisor goroutine.
+	if d.sharedWatcher && !isReload && d.waitWatchers != nil {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-d.reloadCh:
+			return true
+		case <-d.waitWatchers:
+		}
 	}
 
 	_ = runStep("initial audit", stepAudit, rt.AuditAllStatus)
@@ -578,7 +613,7 @@ func (d *daemonRawSync) runActive(
 				continue
 			}
 			if err := runStep("watch batch", stepBatch, func(ctx context.Context) (rawwatch.AuditAllResult, error) {
-				return rawwatch.AuditAllResult{}, rt.HandleBatch(ctx, batch)
+				return rt.HandleBatchStatus(ctx, batch)
 			}); err != nil && ctx.Err() == nil {
 				d.retainRetryBatch(batch)
 			}
@@ -592,7 +627,7 @@ func (d *daemonRawSync) runActive(
 			}
 			if batch, ok := d.takeRetryBatch(); ok {
 				err := runStep("watch retry", stepBatch, func(ctx context.Context) (rawwatch.AuditAllResult, error) {
-					return rawwatch.AuditAllResult{}, rt.HandleBatch(ctx, batch)
+					return rt.HandleBatchStatus(ctx, batch)
 				})
 				if err != nil && ctx.Err() == nil {
 					d.retainRetryBatch(batch)

@@ -12,7 +12,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -40,12 +43,14 @@ type fakeDaemonRawSyncRuntime struct {
 	batches         []syncpkg.WatchBatch
 	closed          bool
 	auditErr        error
+	auditSoftErr    error
 	auditIncomplete bool
 	auditProviders  []parser.AgentType
 	auditFailedProv parser.AgentType
 	drainErr        error
 	batchErr        error
 	batchErrFn      func(syncpkg.WatchBatch) error
+	batchResFn      func(syncpkg.WatchBatch) (rawwatch.AuditAllResult, error)
 	status          rawcheckpoint.ClientStatus
 	onAudit         func()
 	onDrain         func()
@@ -55,15 +60,19 @@ type fakeDaemonRawSyncRuntime struct {
 	handleCalled    chan syncpkg.WatchBatch
 }
 
-func (f *fakeDaemonRawSyncRuntime) HandleBatch(_ context.Context, batch syncpkg.WatchBatch) error {
+func (f *fakeDaemonRawSyncRuntime) HandleBatchStatus(_ context.Context, batch syncpkg.WatchBatch) (rawwatch.AuditAllResult, error) {
 	f.mu.Lock()
 	f.batches = append(f.batches, batch)
 	err := f.batchErr
 	errFn := f.batchErrFn
+	resFn := f.batchResFn
 	onBatch := f.onBatch
 	ch := f.handleCalled
 	f.mu.Unlock()
-	if errFn != nil {
+	var res rawwatch.AuditAllResult
+	if resFn != nil {
+		res, err = resFn(batch)
+	} else if errFn != nil {
 		err = errFn(batch)
 	}
 	if onBatch != nil {
@@ -72,26 +81,30 @@ func (f *fakeDaemonRawSyncRuntime) HandleBatch(_ context.Context, batch syncpkg.
 	if ch != nil {
 		ch <- batch
 	}
-	return err
+	return res, err
 }
 
 func (f *fakeDaemonRawSyncRuntime) AuditAllStatus(context.Context) (rawwatch.AuditAllResult, error) {
 	f.mu.Lock()
 	f.audits++
 	err := f.auditErr
+	softErr := f.auditSoftErr
 	providers := f.auditProviders
 	if len(providers) == 0 {
 		providers = []parser.AgentType{parser.AgentClaude}
 	}
-	failedProv := f.auditFailedProv
-	if failedProv == "" && err != nil {
-		failedProv = providers[0]
+	var failedProvs []parser.AgentType
+	if f.auditFailedProv != "" {
+		failedProvs = []parser.AgentType{f.auditFailedProv}
+	} else if err != nil || softErr != nil {
+		failedProvs = []parser.AgentType{providers[0]}
 	}
 	res := rawwatch.AuditAllResult{
-		Providers:      providers,
-		FailedProvider: failedProv,
+		Providers:       providers,
+		FailedProviders: failedProvs,
+		SoftError:       softErr,
 	}
-	if err == nil && !f.auditIncomplete {
+	if err == nil && softErr == nil && !f.auditIncomplete {
 		res.CompletedProviders = providers
 	}
 	onAudit := f.onAudit
@@ -498,19 +511,21 @@ type stubRawSyncUpload struct {
 }
 
 type stubRawSyncHub struct {
-	mu        sync.Mutex
-	objects   map[string][]byte
-	uploads   map[string]*stubRawSyncUpload
-	manifests []rawsync.Manifest
-	committed chan rawsync.Manifest
+	mu          sync.Mutex
+	objects     map[string][]byte
+	uploads     map[string]*stubRawSyncUpload
+	manifests   []rawsync.Manifest
+	genBySource map[string]int64
+	committed   chan rawsync.Manifest
 }
 
 func newStubRawSyncHub(t *testing.T, expectedDevice, expectedCred string) (*httptest.Server, *stubRawSyncHub) {
 	t.Helper()
 	hub := &stubRawSyncHub{
-		objects:   make(map[string][]byte),
-		uploads:   make(map[string]*stubRawSyncUpload),
-		committed: make(chan rawsync.Manifest, 16),
+		objects:     make(map[string][]byte),
+		uploads:     make(map[string]*stubRawSyncUpload),
+		genBySource: make(map[string]int64),
+		committed:   make(chan rawsync.Manifest, 16),
 	}
 	var uploadSeq atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -588,10 +603,12 @@ func newStubRawSyncHub(t *testing.T, expectedDevice, expectedCred string) (*http
 			_ = json.Unmarshal(body, &manifest)
 			hub.mu.Lock()
 			hub.manifests = append(hub.manifests, manifest)
-			gen := int64(len(hub.manifests))
+			seq := int64(len(hub.manifests))
+			hub.genBySource[manifest.SourceKey]++
+			gen := hub.genBySource[manifest.SourceKey]
 			hub.mu.Unlock()
-			manifestID := fmt.Sprintf("%064x", gen*2)
-			receipt := fmt.Sprintf("%064x", gen*2+1)
+			manifestID := fmt.Sprintf("%064x", seq*2)
+			receipt := fmt.Sprintf("%064x", seq*2+1)
 			select {
 			case hub.committed <- manifest:
 			default:
@@ -1220,7 +1237,8 @@ func TestDaemonRawSyncFailedCaptureRetryDoesNotBlockFreshEvents(t *testing.T) {
 }
 
 func TestMergeExtraWatchRootsIncludesHermesStateDBHomeWithoutLocalArchiveScope(t *testing.T) {
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	home := filepath.Join(base, "hermes-home")
 	transcripts := filepath.Join(base, "transcripts")
 	require.NoError(t, os.MkdirAll(home, 0o700))
@@ -1262,4 +1280,201 @@ func TestMergeExtraWatchRootsIncludesHermesStateDBHomeWithoutLocalArchiveScope(t
 	}
 	assert.True(t, foundHome, "shared watcher must include Hermes home for state.db changes")
 	assert.True(t, foundTranscripts, "shared watcher must preserve local transcripts watch root")
+}
+
+func TestDaemonRawSyncWaitsForSharedWatchersBeforeInitialAudit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "secret-token")
+		cfg := config.Config{
+			RawSync: config.RawSyncConfig{
+				Upload:            true,
+				Server:            "http://127.0.0.1:9999",
+				DeviceID:          "dev-wait",
+				AllowInsecureHTTP: true,
+			},
+		}
+		board := rawwatch.NewStatusBoard(true)
+		rt := &fakeDaemonRawSyncRuntime{}
+		waitWatchers := make(chan struct{})
+
+		runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+			SharedWatcher: true,
+			WaitWatchers:  waitWatchers,
+			AuditInterval: time.Hour,
+			RetryInterval: time.Hour,
+			OpenRuntime: func(context.Context, config.Config, rawSyncConnection, int) (daemonRawSyncRuntime, error) {
+				return rt, nil
+			},
+		})
+		runner.Start(t.Context())
+		synctest.Wait()
+
+		rt.mu.Lock()
+		auditsBeforeReady := rt.audits
+		rt.mu.Unlock()
+		assert.Zero(t, auditsBeforeReady, "initial audit must wait for shared watch registration")
+
+		close(waitWatchers)
+		synctest.Wait()
+
+		rt.mu.Lock()
+		auditsAfterReady := rt.audits
+		rt.mu.Unlock()
+		assert.Equal(t, 1, auditsAfterReady, "initial audit must run once shared watch registration finishes")
+
+		runner.Stop()
+	})
+}
+
+func TestDaemonRawSyncSurfacesInitialClaudeDiscoveryFailureWhileUploadsContinue(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0000 does not restrict reads on Windows or root")
+	}
+	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "")
+	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "")
+	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "secret-token")
+	ts, hub := newStubRawSyncHub(t, "dev-discovery", "secret-token")
+	claudeDir := t.TempDir()
+	goodProject := filepath.Join(claudeDir, "proj-good")
+	badProject := filepath.Join(claudeDir, "proj-unreadable")
+	require.NoError(t, os.MkdirAll(goodProject, 0o700))
+	require.NoError(t, os.MkdirAll(badProject, 0o700))
+	goodSession := filepath.Join(goodProject, "good.jsonl")
+	badSession := filepath.Join(badProject, "hidden.jsonl")
+	require.NoError(t, os.WriteFile(goodSession, []byte(`{"type":"user","message":{"role":"user","content":"good"}}`+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(badSession, []byte(`{"type":"user","message":{"role":"user","content":"hidden"}}`+"\n"), 0o600))
+	require.NoError(t, os.Chmod(badProject, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(badProject, 0o700) })
+
+	cfg := config.Config{
+		DataDir: t.TempDir(),
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeDir},
+		},
+		RawSync: config.RawSyncConfig{
+			Upload:            true,
+			Server:            ts.URL,
+			DeviceID:          "dev-discovery",
+			AllowInsecureHTTP: true,
+		},
+	}
+	board := rawwatch.NewStatusBoard(true)
+	runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+		SharedWatcher: true,
+		Debounce:      10 * time.Millisecond,
+		AuditInterval: 30 * time.Millisecond,
+		RetryInterval: 30 * time.Millisecond,
+	})
+	runner.Start(t.Context())
+	defer runner.Stop()
+
+	manifestCount := func() int {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return len(hub.manifests)
+	}
+
+	// Independent uploads from the readable project must succeed while status
+	// reports the discovery failure rather than "up to date".
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return manifestCount() >= 1 && snap.LastError != ""
+	}, 5*time.Second, 15*time.Millisecond)
+	snap := board.Snapshot()
+	assert.Equal(t, rawwatch.StateError, snap.State)
+	assert.Equal(t, "permission denied", snap.LastError)
+	assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "up to date")
+
+	// Restore permissions on the unreadable directory; the next periodic audit
+	// captures the previously hidden session and clears the warning.
+	require.NoError(t, os.Chmod(badProject, 0o700))
+	require.Eventually(t, func() bool {
+		snap := board.Snapshot()
+		return manifestCount() >= 2 && snap.LastError == ""
+	}, 5*time.Second, 15*time.Millisecond)
+	assert.Contains(t, strings.Join(rawwatch.StatusLines(board.Snapshot()), "\n"), "up to date")
+}
+
+func TestDaemonRawSyncLiveCaptureRejectionPersistsUntilCleanAuditOrProviderRemoved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "secret-token")
+		cfg := config.Config{
+			RawSync: config.RawSyncConfig{
+				Upload:            true,
+				Server:            "http://127.0.0.1:9999",
+				DeviceID:          "dev-reject",
+				AllowInsecureHTTP: true,
+			},
+		}
+		board := rawwatch.NewStatusBoard(true)
+		rt := &fakeDaemonRawSyncRuntime{
+			auditProviders: []parser.AgentType{parser.AgentClaude, parser.AgentCodex},
+			batchResFn: func(b syncpkg.WatchBatch) (rawwatch.AuditAllResult, error) {
+				if slices.Contains(b.Paths, "/oversized.jsonl") {
+					return rawwatch.AuditAllResult{
+						FailedProviders: []parser.AgentType{parser.AgentClaude},
+						SoftError:       rawwatch.ErrCaptureRejected,
+					}, nil
+				}
+				return rawwatch.AuditAllResult{}, nil
+			},
+		}
+		runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+			SharedWatcher: true,
+			Debounce:      5 * time.Millisecond,
+			AuditInterval: time.Hour,
+			RetryInterval: time.Hour,
+			OpenRuntime: func(context.Context, config.Config, rawSyncConnection, int) (daemonRawSyncRuntime, error) {
+				return rt, nil
+			},
+		})
+		runner.Start(t.Context())
+		synctest.Wait()
+		assert.Empty(t, board.Snapshot().LastError)
+
+		// Live watch batch hits an oversized source rejection: status reports
+		// the rejection immediately and does not queue a retry storm.
+		runner.ObserveBatch(syncpkg.WatchBatch{Paths: []string{"/oversized.jsonl"}})
+		time.Sleep(10 * time.Millisecond)
+		synctest.Wait()
+		snap := board.Snapshot()
+		assert.Equal(t, "capture rejected (source metadata exceeds limit)", snap.LastError)
+		assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "up to date")
+
+		// An unrelated healthy live watch batch must NOT clear the rejection.
+		runner.ObserveBatch(syncpkg.WatchBatch{Paths: []string{"/healthy.jsonl"}})
+		time.Sleep(10 * time.Millisecond)
+		synctest.Wait()
+		assert.Equal(t, "capture rejected (source metadata exceeds limit)", board.Snapshot().LastError)
+
+		// Reloading configuration to remove the rejecting provider clears the
+		// warning once the remaining provider completes cleanly.
+		rt.mu.Lock()
+		rt.auditProviders = []parser.AgentType{parser.AgentCodex}
+		rt.mu.Unlock()
+		runner.Reload(cfg)
+		synctest.Wait()
+		assert.Empty(t, board.Snapshot().LastError)
+
+		// Trigger a rejection on Codex, then let a clean periodic audit pass
+		// clear it once the source recovers.
+		rt.mu.Lock()
+		rt.batchResFn = func(b syncpkg.WatchBatch) (rawwatch.AuditAllResult, error) {
+			return rawwatch.AuditAllResult{
+				FailedProviders: []parser.AgentType{parser.AgentCodex},
+				SoftError:       rawwatch.ErrCaptureRejected,
+			}, nil
+		}
+		rt.mu.Unlock()
+		runner.ObserveBatch(syncpkg.WatchBatch{Paths: []string{"/codex-oversized.jsonl"}})
+		time.Sleep(10 * time.Millisecond)
+		synctest.Wait()
+		assert.Equal(t, "capture rejected (source metadata exceeds limit)", board.Snapshot().LastError)
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		assert.Empty(t, board.Snapshot().LastError)
+
+		runner.Stop()
+	})
 }

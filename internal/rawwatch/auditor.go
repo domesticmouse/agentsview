@@ -21,11 +21,13 @@ type AuditResult struct {
 	Unsupported       int
 	PassFinished      bool
 	DiscoveryComplete bool
+	DiscoveryErr      error
 	Visited           int
 	Captured          int
 	Unchanged         int
 	Tombstoned        int
 	Degraded          int
+	Rejected          int
 	Complete          bool
 	omittedSources    bool
 }
@@ -256,6 +258,7 @@ func (r *AuditResult) countCapture(status rawcapture.Status, scan *auditDiscover
 	case rawcapture.StatusRejected:
 		scan.failed = true
 		scan.rejected = true
+		r.Rejected++
 	}
 }
 
@@ -393,13 +396,17 @@ func (a *Auditor) finishDiscoveryScan(
 		return result, event.err
 	}
 	discoveryComplete := event.complete
+	var discoveryErr error
 	if _, ok := errors.AsType[parser.DiscoveryIncompleteError](event.err); ok {
 		discoveryComplete = false
+		discoveryErr = event.err
 	} else if errors.Is(event.err, os.ErrNotExist) {
 		discoveryComplete = false
 	} else if event.err != nil {
 		a.stopDiscoveryScan(providerType)
 		return result, event.err
+	} else if !discoveryComplete {
+		discoveryErr = ErrDiscoveryIncomplete
 	}
 	if discoveryComplete && len(scan.known) != 0 {
 		if *traversalRemaining == 0 {
@@ -413,6 +420,7 @@ func (a *Auditor) finishDiscoveryScan(
 	}
 	result.PassFinished = true
 	result.DiscoveryComplete = discoveryComplete
+	result.DiscoveryErr = discoveryErr
 	result.Complete = discoveryComplete && !scan.rejected
 	if discoveryComplete {
 		for _, checkpoint := range scan.known {

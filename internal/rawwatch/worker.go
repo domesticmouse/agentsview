@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -23,6 +24,14 @@ var ErrFullSyncIncomplete = errors.New("rawwatch: full audit incomplete")
 // generations, distinguishing them from local capture or audit errors.
 var ErrUpload = errors.New("upload generation")
 
+// ErrCaptureRejected reports that raw capture rejected a source whose canonical
+// manifest metadata exceeded the upload limit.
+var ErrCaptureRejected = errors.New("capture rejected: source metadata exceeds limit")
+
+// ErrDiscoveryIncomplete reports that provider source discovery finished with
+// incomplete coverage (for example an unreadable directory).
+var ErrDiscoveryIncomplete = errors.New("source discovery incomplete")
+
 type generationUploader interface {
 	UploadNext(context.Context) (rawupload.Result, bool, error)
 }
@@ -37,13 +46,16 @@ type Worker struct {
 	uploader  generationUploader
 }
 
-// AuditAllResult reports per-provider discovery completion across one bounded
-// AuditAllStatus pass so callers can retire prior audit errors only after clean
-// complete discovery and drop errors for providers removed on reload.
+// AuditAllResult reports per-provider audit and soft-failure outcomes across
+// one worker pass so callers can surface non-fatal discovery or capture
+// rejections without blocking sibling sources or uploads, retire prior errors
+// only after clean complete discovery, and drop errors for providers removed on
+// reload.
 type AuditAllResult struct {
 	Providers          []parser.AgentType
 	CompletedProviders []parser.AgentType
-	FailedProvider     parser.AgentType
+	FailedProviders    []parser.AgentType
+	SoftError          error
 }
 
 type fullAuditStatus struct {
@@ -70,37 +82,52 @@ func (w *Worker) HandleBatch(
 	ctx context.Context,
 	batch syncpkg.WatchBatch,
 ) error {
+	_, err := w.HandleBatchStatus(ctx, batch)
+	return err
+}
+
+// HandleBatchStatus captures physical sources named by one watcher batch,
+// promotes uncertain or removal-shaped batches to bounded audit, then drains
+// uploads. Non-fatal capture rejections and discovery failures are returned in
+// AuditAllResult while sibling sources and uploads continue.
+func (w *Worker) HandleBatchStatus(
+	ctx context.Context,
+	batch syncpkg.WatchBatch,
+) (AuditAllResult, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if batch.FullSync {
 		status, err := w.auditAllFullLocked(ctx)
 		if err != nil {
-			return err
+			return AuditAllResult{}, err
 		}
 		if err := w.drainLocked(ctx); err != nil {
-			return err
+			return AuditAllResult{}, err
 		}
 		if status.degraded != 0 || !status.complete {
-			return fmt.Errorf(
+			return AuditAllResult{}, fmt.Errorf(
 				"%w: degraded=%d discovery_complete=%t",
 				ErrFullSyncIncomplete, status.degraded, status.complete,
 			)
 		}
-		return nil
+		return AuditAllResult{}, nil
 	}
 	if len(batch.ReconcileRoots) != 0 || len(batch.Renames) != 0 {
-		if err := w.auditAllLocked(ctx); err != nil {
-			return err
+		res, err := w.auditAllWithStatusLocked(ctx)
+		if err != nil {
+			return res, err
 		}
-		return w.drainLocked(ctx)
+		return res, w.drainLocked(ctx)
 	}
+	var out AuditAllResult
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
+		typ := provider.Definition().Type
 		plan, err := provider.WatchPlan(ctx)
 		if err != nil {
-			return err
+			return out, err
 		}
 		needsAudit := false
 		seen := make(map[string]struct{})
@@ -113,7 +140,7 @@ func (w *Worker) HandleBatch(
 					needsAudit = true
 					break
 				} else if err != nil {
-					return fmt.Errorf("rawwatch: inspect changed source: %w", err)
+					return out, fmt.Errorf("rawwatch: inspect changed source: %w", err)
 				}
 				sources, err := parser.RawCaptureSourcesForChangedPath(
 					ctx, provider, parser.ChangedPathRequest{
@@ -121,7 +148,7 @@ func (w *Worker) HandleBatch(
 					},
 				)
 				if err != nil {
-					return err
+					return out, err
 				}
 				if len(sources) == 0 {
 					needsAudit = true
@@ -132,24 +159,38 @@ func (w *Worker) HandleBatch(
 						continue
 					}
 					seen[key] = struct{}{}
-					if _, err := w.capturer.Capture(ctx, provider, source); err != nil {
+					capture, err := w.capturer.Capture(ctx, provider, source)
+					if err != nil {
 						if errors.Is(err, rawcapture.ErrSourceChanged) ||
 							rawWatchPathMissing(path) {
 							needsAudit = true
 							continue
 						}
-						return fmt.Errorf("rawwatch: capture changed source: %w", err)
+						return out, fmt.Errorf("rawwatch: capture changed source: %w", err)
+					}
+					if capture.Status == rawcapture.StatusRejected {
+						if !slices.Contains(out.FailedProviders, typ) {
+							out.FailedProviders = append(out.FailedProviders, typ)
+						}
+						if out.SoftError == nil {
+							out.SoftError = fmt.Errorf("rawwatch: capture %s: %w", typ, ErrCaptureRejected)
+						}
 					}
 				}
 			}
 		}
 		if needsAudit {
-			if _, err := w.auditor.AuditProvider(ctx, provider); err != nil {
-				return err
+			res, err := w.auditor.AuditProvider(ctx, provider)
+			if err != nil {
+				if !slices.Contains(out.FailedProviders, typ) {
+					out.FailedProviders = append(out.FailedProviders, typ)
+				}
+				return out, err
 			}
+			recordProviderAuditResult(&out, typ, res)
 		}
 	}
-	return w.drainLocked(ctx)
+	return out, w.drainLocked(ctx)
 }
 
 func rawWatchSourceDedupKey(source parser.SourceRef) string {
@@ -193,11 +234,6 @@ func (w *Worker) Drain(ctx context.Context) error {
 	return w.drainLocked(ctx)
 }
 
-func (w *Worker) auditAllLocked(ctx context.Context) error {
-	_, err := w.auditAllWithStatusLocked(ctx)
-	return err
-}
-
 func (w *Worker) auditAllWithStatusLocked(ctx context.Context) (AuditAllResult, error) {
 	var out AuditAllResult
 	for _, provider := range w.providers {
@@ -213,14 +249,46 @@ func (w *Worker) auditAllWithStatusLocked(ctx context.Context) (AuditAllResult, 
 		typ := provider.Definition().Type
 		res, err := w.auditor.AuditProvider(ctx, provider)
 		if err != nil {
-			out.FailedProvider = typ
+			if !slices.Contains(out.FailedProviders, typ) {
+				out.FailedProviders = append(out.FailedProviders, typ)
+			}
 			return out, fmt.Errorf("rawwatch: audit %s: %w", typ, err)
 		}
-		if res.PassFinished && res.DiscoveryComplete && res.Degraded == 0 && res.Changed == 0 {
+		recordProviderAuditResult(&out, typ, res)
+	}
+	return out, nil
+}
+
+func recordProviderAuditResult(
+	out *AuditAllResult,
+	typ parser.AgentType,
+	res AuditResult,
+) {
+	softFailed := false
+	if res.DiscoveryErr != nil {
+		softFailed = true
+		if !slices.Contains(out.FailedProviders, typ) {
+			out.FailedProviders = append(out.FailedProviders, typ)
+		}
+		if out.SoftError == nil {
+			out.SoftError = fmt.Errorf("rawwatch: audit %s: %w: %w", typ, ErrDiscoveryIncomplete, res.DiscoveryErr)
+		}
+	}
+	if res.Rejected > 0 {
+		softFailed = true
+		if !slices.Contains(out.FailedProviders, typ) {
+			out.FailedProviders = append(out.FailedProviders, typ)
+		}
+		if out.SoftError == nil {
+			out.SoftError = fmt.Errorf("rawwatch: audit %s: %w", typ, ErrCaptureRejected)
+		}
+	}
+	if !softFailed && res.PassFinished && res.Complete &&
+		res.Degraded == 0 && res.Changed == 0 && res.Unsupported == 0 {
+		if !slices.Contains(out.CompletedProviders, typ) {
 			out.CompletedProviders = append(out.CompletedProviders, typ)
 		}
 	}
-	return out, nil
 }
 
 func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, error) {

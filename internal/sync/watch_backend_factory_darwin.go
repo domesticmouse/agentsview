@@ -179,8 +179,9 @@ const (
 )
 
 type darwinReconcileRequest struct {
-	scopes []WatchScope
-	token  backendLifecycleToken
+	scopes       []WatchScope
+	fallbackRoot string
+	token        backendLifecycleToken
 }
 
 func (s *darwinLogicalRoot) acknowledgeLifecycle(generation uint64) {
@@ -669,9 +670,13 @@ func (b *darwinWatchBackend) consumeFSEvents(
 	}
 	if registration.state != nil &&
 		!registration.state.isOpen(registration.generation) {
-		b.accumulateReconcile(registration.state.plan.Scopes, backendLifecycleToken{
-			gate: registration.state, generation: registration.generation,
-		})
+		b.accumulateReconcile(
+			registration.state.plan.Scopes,
+			registration.state.plan.Path,
+			backendLifecycleToken{
+				gate: registration.state, generation: registration.generation,
+			},
+		)
 		return
 	}
 	sink.TryAccumulate(func(add func(backendEvent) bool) bool {
@@ -764,7 +769,10 @@ func (b *darwinWatchBackend) handleRootDropLocked(
 	if state.active && state.plan.Recursive && b.rootReplacedLocked(state) {
 		return true, darwinReconcileRequest{}
 	}
-	request = darwinReconcileRequest{scopes: state.plan.Scopes}
+	request = darwinReconcileRequest{
+		scopes:       state.plan.Scopes,
+		fallbackRoot: state.plan.Path,
+	}
 	// A root still waiting for its activation reconciliation keeps that gate:
 	// the token makes this reconciliation acknowledge it.
 	if state.active && !state.isOpen(state.generation) {
@@ -1001,14 +1009,18 @@ func (b *darwinWatchBackend) processLifecycle(checkPending bool) {
 			(lossSignaled || b.retryDueLocked(state, now)) {
 			ancestor := nearestExistingAncestor(filepath.Dir(state.plan.Path))
 			if ancestor == "" {
-				requests = append(requests, darwinReconcileRequest{scopes: state.plan.Scopes})
+				requests = append(requests, darwinReconcileRequest{
+					scopes: state.plan.Scopes, fallbackRoot: state.plan.Path,
+				})
 				b.scheduleRetryLocked(state, now)
 				continue
 			}
 			if err := b.acquireAncestorLocked(ancestor); err != nil {
 				b.reportErrorLocked(fmt.Errorf("cover lost watch root: %w", err))
 				b.requestFallback(darwinFallbackLifecycle)
-				requests = append(requests, darwinReconcileRequest{scopes: state.plan.Scopes})
+				requests = append(requests, darwinReconcileRequest{
+					scopes: state.plan.Scopes, fallbackRoot: state.plan.Path,
+				})
 				b.scheduleRetryLocked(state, now)
 				continue
 			}
@@ -1018,7 +1030,9 @@ func (b *darwinWatchBackend) processLifecycle(checkPending bool) {
 					state.plan.Path, err,
 				))
 				b.requestFallback(darwinFallbackLifecycle)
-				requests = append(requests, darwinReconcileRequest{scopes: state.plan.Scopes})
+				requests = append(requests, darwinReconcileRequest{
+					scopes: state.plan.Scopes, fallbackRoot: state.plan.Path,
+				})
 				b.scheduleRetryLocked(state, now)
 				continue
 			}
@@ -1047,7 +1061,7 @@ func (b *darwinWatchBackend) processLifecycle(checkPending bool) {
 			}
 			token := backendLifecycleToken{gate: state, generation: state.generation}
 			requests = append(requests, darwinReconcileRequest{
-				scopes: state.plan.Scopes, token: token,
+				scopes: state.plan.Scopes, fallbackRoot: state.plan.Path, token: token,
 			})
 			b.scheduleRetryLocked(state, now)
 			continue
@@ -1059,8 +1073,9 @@ func (b *darwinWatchBackend) processLifecycle(checkPending bool) {
 				b.resetRetryLocked(state)
 			} else if b.retryDueLocked(state, now) {
 				requests = append(requests, darwinReconcileRequest{
-					scopes: state.plan.Scopes,
-					token:  backendLifecycleToken{gate: state, generation: state.generation},
+					scopes:       state.plan.Scopes,
+					fallbackRoot: state.plan.Path,
+					token:        backendLifecycleToken{gate: state, generation: state.generation},
 				})
 				b.scheduleRetryLocked(state, now)
 			}
@@ -1074,13 +1089,16 @@ func (b *darwinWatchBackend) processLifecycle(checkPending bool) {
 			b.rootTransitions.Inc()
 			state.open.Store(true)
 			b.resetRetryLocked(state)
-			releasedPolling = append(releasedPolling, state.plan.Path)
+			if len(state.plan.Scopes) > 0 {
+				releasedPolling = append(releasedPolling, state.plan.Path)
+			}
 		}
 		if state.phase == darwinRootActivationCollecting {
 			if b.retryDueLocked(state, now) {
 				requests = append(requests, darwinReconcileRequest{
-					scopes: state.plan.Scopes,
-					token:  backendLifecycleToken{gate: state, generation: state.generation},
+					scopes:       state.plan.Scopes,
+					fallbackRoot: state.plan.Path,
+					token:        backendLifecycleToken{gate: state, generation: state.generation},
 				})
 				b.scheduleRetryLocked(state, now)
 			}
@@ -1094,7 +1112,9 @@ func (b *darwinWatchBackend) processLifecycle(checkPending bool) {
 		info, lstatErr := b.lstat(state.plan.Path)
 		if lstatErr == nil && state.plan.Recursive && info.Mode()&os.ModeSymlink != 0 {
 			if b.requireRootPollingLocked(state, now) {
-				requests = append(requests, darwinReconcileRequest{scopes: state.plan.Scopes})
+				requests = append(requests, darwinReconcileRequest{
+					scopes: state.plan.Scopes, fallbackRoot: state.plan.Path,
+				})
 			}
 			continue
 		}
@@ -1110,7 +1130,9 @@ func (b *darwinWatchBackend) processLifecycle(checkPending bool) {
 			if linkErr == nil && state.plan.Recursive &&
 				linkInfo.Mode()&os.ModeSymlink != 0 {
 				if b.requireRootPollingLocked(state, now) {
-					requests = append(requests, darwinReconcileRequest{scopes: state.plan.Scopes})
+					requests = append(requests, darwinReconcileRequest{
+						scopes: state.plan.Scopes, fallbackRoot: state.plan.Path,
+					})
 				}
 				continue
 			}
@@ -1122,25 +1144,32 @@ func (b *darwinWatchBackend) processLifecycle(checkPending bool) {
 			if err := b.activateRootLocked(state); err != nil {
 				b.reportErrorLocked(fmt.Errorf("activate watch root: %w", err))
 				b.requestFallback(darwinFallbackLifecycle)
-				requests = append(requests, darwinReconcileRequest{scopes: state.plan.Scopes})
+				requests = append(requests, darwinReconcileRequest{
+					scopes: state.plan.Scopes, fallbackRoot: state.plan.Path,
+				})
 				b.scheduleRetryLocked(state, now)
 				continue
 			}
 			requests = append(requests, darwinReconcileRequest{
-				scopes: state.plan.Scopes,
-				token:  backendLifecycleToken{gate: state, generation: state.generation},
+				scopes:       state.plan.Scopes,
+				fallbackRoot: state.plan.Path,
+				token:        backendLifecycleToken{gate: state, generation: state.generation},
 			})
 			b.scheduleRetryLocked(state, now)
 		} else {
 			if err := b.acquireAncestorLocked(ancestor); err != nil {
 				b.reportErrorLocked(fmt.Errorf("advance watch root: %w", err))
 				b.requestFallback(darwinFallbackLifecycle)
-				requests = append(requests, darwinReconcileRequest{scopes: state.plan.Scopes})
+				requests = append(requests, darwinReconcileRequest{
+					scopes: state.plan.Scopes, fallbackRoot: state.plan.Path,
+				})
 				b.scheduleRetryLocked(state, now)
 				continue
 			}
 			state.ancestor = ancestor
-			requests = append(requests, darwinReconcileRequest{scopes: state.plan.Scopes})
+			requests = append(requests, darwinReconcileRequest{
+				scopes: state.plan.Scopes, fallbackRoot: state.plan.Path,
+			})
 			b.schedulePendingRetryLocked(state, now)
 		}
 		if old != "" {
@@ -1164,7 +1193,7 @@ func (b *darwinWatchBackend) processLifecycle(checkPending bool) {
 		}
 	}
 	for _, request := range requests {
-		b.accumulateReconcile(request.scopes, request.token)
+		b.accumulateReconcile(request.scopes, request.fallbackRoot, request.token)
 	}
 }
 
@@ -1186,6 +1215,9 @@ func (b *darwinWatchBackend) installRootPollingLocked(
 	state *darwinLogicalRoot,
 ) error {
 	scopes := appendWatchScopeRoots(nil, state.plan.Scopes)
+	if len(scopes) == 0 {
+		return nil
+	}
 	if b.onPollingRequired != nil {
 		return b.onPollingRequired(PollingObligation{
 			Key: state.plan.Path, Scopes: scopes, Probe: state.plan.Path,
@@ -2052,6 +2084,7 @@ func (b *darwinWatchBackend) releaseAncestorLocked(path string) error {
 
 func (b *darwinWatchBackend) accumulateReconcile(
 	scopes []WatchScope,
+	fallbackRoot string,
 	token backendLifecycleToken,
 ) {
 	sink := b.sink
@@ -2076,6 +2109,13 @@ func (b *darwinWatchBackend) accumulateReconcile(
 			}) {
 				return true
 			}
+		}
+		if !meaningful && fallbackRoot != "" {
+			root := filepath.Clean(fallbackRoot)
+			meaningful = true
+			add(backendEvent{
+				Root: root, Op: backendOpReconcileRootChange, Lifecycle: token,
+			})
 		}
 		return meaningful
 	})

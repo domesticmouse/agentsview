@@ -106,6 +106,8 @@ type daemonIngestion struct {
 	catchupOnOpen         bool
 	skipStartupCatchup    bool
 	watcherCatchupPending bool
+	watchersReady         chan struct{}
+	watchersReadyOnce     sync.Once
 }
 
 // ingestionWatchers is one generation of change detection for a fixed
@@ -137,6 +139,7 @@ func newDaemonIngestion(
 	d := newDaemonIngestionDeferred(ctx, cfg, engine, database, idleTracker, load)
 	d.watchersStarted = true
 	d.watchers = d.startWatchers(cfg)
+	d.markWatchersReady()
 	return d
 }
 
@@ -159,9 +162,22 @@ func newDaemonIngestionDeferred(
 		load:          load,
 		readHold:      readLiveHold,
 		catchupBudget: ingestionWaitBudget,
+		watchersReady: make(chan struct{}),
 	}
 	d.cfg.Store(&cfg)
 	return d
+}
+
+// WatchersReady returns a channel closed once the initial background watch
+// registration finishes (or ingestion stops).
+func (d *daemonIngestion) WatchersReady() <-chan struct{} {
+	return d.watchersReady
+}
+
+func (d *daemonIngestion) markWatchersReady() {
+	d.watchersReadyOnce.Do(func() {
+		close(d.watchersReady)
+	})
 }
 
 // SetRawSyncObserver attaches daemon raw capture to this ingestion's single
@@ -188,6 +204,7 @@ func (d *daemonIngestion) StartWatchers() {
 	finish, ok := d.idleTracker.BeginWork()
 	if !ok {
 		d.mu.Unlock()
+		d.markWatchersReady()
 		return
 	}
 	d.watchersStarted = true
@@ -195,6 +212,7 @@ func (d *daemonIngestion) StartWatchers() {
 	d.mu.Unlock()
 	d.applying.Go(func() {
 		defer finish()
+		defer d.markWatchersReady()
 		d.applyMu.Lock()
 		defer d.applyMu.Unlock()
 		d.mu.Lock()
@@ -717,6 +735,7 @@ func (d *daemonIngestion) Stop() {
 	d.releaseReadHoldLocked()
 	d.mu.Unlock()
 	d.applying.Wait()
+	d.markWatchersReady()
 	d.mu.Lock()
 	watchers, live := d.watchers, d.live
 	d.live = nil
