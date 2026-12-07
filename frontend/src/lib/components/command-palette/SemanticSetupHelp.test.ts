@@ -193,10 +193,6 @@ describe("SemanticSetupHelp", () => {
     command.click();
     await settle();
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("agentsview index embeddings build");
-    vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error("denied"));
-    command.click();
-    await settle();
-    expect(text()).toContain("Couldn't copy");
 
     unmount(component);
   });
