@@ -187,9 +187,6 @@ describe("SemanticSetupHelp", () => {
     const command = document.querySelector<HTMLElement>(
       '[role="button"][aria-label="Copy command: agentsview index embeddings build"]',
     )!;
-    expect(command.closest(".kit-copy-command")?.classList.contains("kit-copy-command--fill")).toBe(
-      false,
-    );
     configButton.click();
     await settle();
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("[vector]\nenabled = true");

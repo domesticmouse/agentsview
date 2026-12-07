@@ -190,7 +190,7 @@ enabled = true`;
     <span class="setup-text">{m.command_palette_semantic_setup_config_step()}</span>
     <CodeBlock code={CONFIG_SNIPPET} language="toml" wrapToggle={false} copyLabel={m.command_palette_semantic_copy_config()} copiedLabel={m.command_palette_semantic_copied()} />
     <span class="setup-text">{m.command_palette_semantic_setup_build_step()}</span>
-    <CopyCommand command={BUILD_COMMAND} ariaLabel={m.command_palette_semantic_copy_command({ command: BUILD_COMMAND })} copiedLabel={m.command_palette_semantic_copied()} failedLabel={m.common_copy_failed()} />
+    <CopyCommand command={BUILD_COMMAND} ariaLabel={m.common_copy_command({ command: BUILD_COMMAND })} copiedLabel={m.command_palette_semantic_copied()} failedLabel={m.common_copy_failed()} />
     <span class="setup-text">
       {m.command_palette_semantic_setup_local()}
       <a href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers" target="_blank" rel="noreferrer">{m.command_palette_semantic_setup_local_link()}</a>
