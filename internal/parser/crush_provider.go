@@ -172,6 +172,11 @@ func (p *crushProvider) DiscoverRawCaptureSourcesEach(
 	return provider.DiscoverRawCaptureSourcesEach(ctx, yield)
 }
 
+func (p *crushProvider) WatchPlan(ctx context.Context) (WatchPlan, error) {
+	provider, _ := p.currentRawCaptureProvider()
+	return provider.WatchPlan(ctx)
+}
+
 func (p *crushProvider) PlanRawCapture(
 	ctx context.Context, source SourceRef,
 ) (RawCapturePlan, error) {

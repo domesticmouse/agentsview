@@ -142,6 +142,7 @@ type rawSyncRuntime struct {
 	store       *rawcheckpoint.Store
 	auditor     *rawwatch.Auditor
 	worker      *rawwatch.Worker
+	providers   []parser.Provider
 	roots       []syncpkg.WatchRoot
 	activeRoots map[parser.AgentType][]string
 }
@@ -231,9 +232,39 @@ func openRawSyncRuntime(
 		store:       store,
 		auditor:     auditor,
 		worker:      worker,
+		providers:   providers,
 		roots:       roots,
 		activeRoots: activeRootsForWatchRoots(roots),
 	}, nil
+}
+
+func (r *rawSyncRuntime) currentActiveRoots(ctx context.Context) map[parser.AgentType][]string {
+	out := make(map[parser.AgentType][]string, len(r.activeRoots))
+	add := func(agent parser.AgentType, path string) {
+		if agent == "" || path == "" {
+			return
+		}
+		path = filepath.Clean(path)
+		if !slices.Contains(out[agent], path) {
+			out[agent] = append(out[agent], path)
+		}
+	}
+	for agent, paths := range r.activeRoots {
+		for _, path := range paths {
+			add(agent, path)
+		}
+	}
+	for _, provider := range r.providers {
+		typ := provider.Definition().Type
+		watchRoots, err := parser.ResolveWatchRoots(ctx, provider)
+		if err != nil {
+			continue
+		}
+		for _, planned := range watchRoots {
+			add(typ, planned.Path)
+		}
+	}
+	return out
 }
 
 func activeRootsForWatchRoots(roots []syncpkg.WatchRoot) map[parser.AgentType][]string {

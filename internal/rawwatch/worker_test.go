@@ -959,3 +959,103 @@ func TestWorkerReconcileAndAuditContinueAcrossProviderAndSiblingFailures(t *test
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, res.CompletedProviders)
 	assert.Equal(t, 3, transport.commits)
 }
+
+func TestWorkerAuditDoesNotTombstoneSourceWhoseIdentityFailedToResolve(t *testing.T) {
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(
+		t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{
+			SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.EnsureDevice(t.Context(), "device-a"))
+
+	root := t.TempDir()
+	firstPath := filepath.Join(root, "first.jsonl")
+	secondPath := filepath.Join(root, "second.jsonl")
+	thirdPath := filepath.Join(root, "third.jsonl")
+	require.NoError(t, os.WriteFile(firstPath, []byte("first\n"), 0o600))
+	require.NoError(t, os.WriteFile(secondPath, []byte("second\n"), 0o600))
+	require.NoError(t, os.WriteFile(thirdPath, []byte("third\n"), 0o600))
+
+	ordered := &orderedAuditProvider{
+		auditProvider: newAuditProvider(root),
+		names:         []string{"first.jsonl", "second.jsonl", "third.jsonl"},
+	}
+	// Wrap ordered discovery with selective planning failure so first.jsonl is
+	// always visited in chunk 1 before third.jsonl in chunk 2.
+	combined := &orderedSelectiveFailProvider{
+		orderedAuditProvider: ordered,
+		failName:             "first.jsonl",
+	}
+
+	transport := &recordingRawUploadTransport{}
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 2)
+	t.Cleanup(auditor.Close)
+	worker := NewWorker(
+		[]parser.Provider{combined}, capturer, auditor,
+		rawupload.New(store, transport, "device-a"),
+	)
+
+	// Capture and upload all three sources cleanly first so first.jsonl is a
+	// known checkpointed source.
+	for range 8 {
+		res, auditErr := worker.AuditAllStatus(t.Context())
+		require.NoError(t, auditErr)
+		if len(res.CompletedProviders) > 0 {
+			break
+		}
+	}
+	require.Equal(t, 3, transport.commits)
+
+	// Now inject a planning/identity error on first.jsonl AND add fourth.jsonl
+	// so we verify independent sibling capture continues while first.jsonl is
+	// NEVER tombstoned even when the multi-chunk pass finishes on a clean chunk.
+	combined.failErr = os.ErrPermission
+	fourthPath := filepath.Join(root, "fourth.jsonl")
+	require.NoError(t, os.WriteFile(fourthPath, []byte("fourth\n"), 0o600))
+	ordered.names = append(ordered.names, "fourth.jsonl")
+
+	sawError := false
+	for range 6 {
+		res, auditErr := worker.AuditAllStatus(t.Context())
+		if auditErr != nil {
+			require.ErrorIs(t, auditErr, os.ErrPermission)
+			sawError = true
+		}
+		assert.Empty(t, res.CompletedProviders,
+			"pass with unresolved source identity must never mark provider completed")
+	}
+	assert.True(t, sawError)
+	assert.Equal(t, 4, transport.commits, "updated sibling must still capture and upload")
+
+	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, root)
+	require.NoError(t, err)
+	latest, found, err := store.CaptureBase(t.Context(), rawcheckpoint.SourceIdentity{
+		Provider: parser.AgentClaude, ConfiguredRootID: configured.ID,
+		SourceKey: "first.jsonl",
+	})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, rawsync.ManifestSnapshot, latest.Kind,
+		"source whose identity failed to resolve must NOT be tombstoned")
+}
+
+type orderedSelectiveFailProvider struct {
+	*orderedAuditProvider
+	failName string
+	failErr  error
+}
+
+func (p *orderedSelectiveFailProvider) PlanRawCapture(
+	ctx context.Context,
+	source parser.SourceRef,
+) (parser.RawCapturePlan, error) {
+	if p.failErr != nil && filepath.Base(source.DisplayPath) == p.failName {
+		return parser.RawCapturePlan{}, p.failErr
+	}
+	return p.orderedAuditProvider.PlanRawCapture(ctx, source)
+}

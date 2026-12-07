@@ -89,19 +89,20 @@ type auditDiscoveryEvent struct {
 }
 
 type auditDiscoveryScan struct {
-	done          chan struct{}
-	roots         []parser.WatchRoot
-	checkedBefore int
-	checkedAfter  int
-	failed        bool
-	rejected      bool
-	events        <-chan auditDiscoveryEvent
-	cancel        context.CancelFunc
-	resume        chan struct{}
-	terminal      *auditDiscoveryEvent
-	known         []rawcheckpoint.SourceCheckpoint
-	presentKnown  map[string]bool
-	knownRoot     *parser.WatchRoot
+	done              chan struct{}
+	roots             []parser.WatchRoot
+	checkedBefore     int
+	checkedAfter      int
+	failed            bool
+	rejected          bool
+	identityUncertain bool
+	events            <-chan auditDiscoveryEvent
+	cancel            context.CancelFunc
+	resume            chan struct{}
+	terminal          *auditDiscoveryEvent
+	known             []rawcheckpoint.SourceCheckpoint
+	presentKnown      map[string]bool
+	knownRoot         *parser.WatchRoot
 }
 
 func (a *Auditor) auditProviderBounded(
@@ -184,6 +185,7 @@ func (a *Auditor) auditProviderBounded(
 		if err != nil {
 			if a.runID == "" && ctx.Err() == nil {
 				scan.failed = true
+				scan.identityUncertain = true
 				captureErr = errors.Join(captureErr, err)
 				remaining--
 				if remaining == 0 {
@@ -437,6 +439,9 @@ func (a *Auditor) finishDiscoveryScan(
 		if !rawAuditRootsComplete(ctx, []parser.WatchRoot{*scan.knownRoot}) {
 			discoveryComplete = false
 		}
+	}
+	if scan.identityUncertain {
+		discoveryComplete = false
 	}
 	result.PassFinished = true
 	result.DiscoveryComplete = discoveryComplete

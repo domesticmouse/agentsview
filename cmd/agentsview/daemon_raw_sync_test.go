@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
@@ -1643,6 +1644,7 @@ func TestDaemonRawSyncDegradedCoverageClearedWhenFolderOrIntegrationRemovedOnRel
 				store:       store,
 				auditor:     auditor,
 				worker:      worker,
+				providers:   providers,
 				roots:       roots,
 				activeRoots: activeRootsForWatchRoots(roots),
 			}, nil
@@ -1703,6 +1705,140 @@ func TestDaemonRawSyncDegradedCoverageClearedWhenFolderOrIntegrationRemovedOnRel
 		assert.Equal(t, rawwatch.StateRunning, snap.State)
 		assert.Empty(t, snap.LastError)
 		assert.Equal(t, 1, snap.PendingGenerations, "pending uploads must remain visible after disabling an agent")
+
+		runner.Stop()
+	})
+}
+
+func TestDaemonRawSyncSurfacesOutboxDegradationForPostStartupCrushProject(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "")
+
+		dataDir := t.TempDir()
+		credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_crush_dynamic")
+		registryDir := t.TempDir()
+		proj1Dir := filepath.Join(t.TempDir(), "proj-1")
+		proj1Data := filepath.Join(t.TempDir(), "crush-1")
+		require.NoError(t, os.MkdirAll(proj1Dir, 0o700))
+		require.NoError(t, os.MkdirAll(proj1Data, 0o700))
+
+		writeProjects := func(entries []map[string]string) {
+			t.Helper()
+			encoded, err := json.Marshal(map[string]any{"projects": entries})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(
+				filepath.Join(registryDir, parser.CrushProjectsFileName),
+				encoded, 0o600,
+			))
+		}
+		writeProjects([]map[string]string{
+			{"path": filepath.ToSlash(proj1Dir), "data_dir": filepath.ToSlash(proj1Data)},
+		})
+
+		codexDir := filepath.Join(t.TempDir(), "codex-sessions")
+		require.NoError(t, os.MkdirAll(codexDir, 0o700))
+
+		makeCfg := func(agentDirs map[parser.AgentType][]string) config.Config {
+			return config.Config{
+				DataDir:   dataDir,
+				AgentDirs: agentDirs,
+				RawSync: config.RawSyncConfig{
+					Upload:         true,
+					Server:         "https://hub.example.test",
+					DeviceID:       "dev-crush-dynamic",
+					CredentialFile: credPath,
+				},
+			}
+		}
+
+		openIsolatedRuntime := func(ctx context.Context, appCfg config.Config, conn rawSyncConnection, auditLimit int) (daemonRawSyncRuntime, error) {
+			providers, roots, err := rawSyncProvidersAndRoots(ctx, appCfg)
+			if err != nil {
+				return nil, err
+			}
+			store, err := rawcheckpoint.OpenWithOptions(ctx, rawSyncCheckpointPath(appCfg.DataDir), rawcheckpoint.Options{
+				MaxOutboxBytes: 4096,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if err := store.EnsureDevice(ctx, conn.DeviceID); err != nil {
+				_ = store.Close()
+				return nil, err
+			}
+			if err := store.EnsureDestination(ctx, conn.Server); err != nil {
+				_ = store.Close()
+				return nil, err
+			}
+			capturer := rawcapture.New(store)
+			auditor := rawwatch.NewAuditor(store, capturer, auditLimit)
+			worker := rawwatch.NewWorker(providers, capturer, auditor, nil)
+			return &rawSyncRuntime{
+				store:       store,
+				auditor:     auditor,
+				worker:      worker,
+				providers:   providers,
+				roots:       roots,
+				activeRoots: activeRootsForWatchRoots(roots),
+			}, nil
+		}
+
+		board := rawwatch.NewStatusBoard(true)
+		runner := newDaemonRawSync(makeCfg(map[parser.AgentType][]string{
+			parser.AgentCrush: {registryDir},
+			parser.AgentCodex: {codexDir},
+		}), board, daemonRawSyncOptions{
+			SharedWatcher: true,
+			Debounce:      2 * time.Second,
+			AuditInterval: 15 * time.Minute,
+			RetryInterval: time.Minute,
+			OpenRuntime:   openIsolatedRuntime,
+		})
+		runner.Start(t.Context())
+		synctest.Wait()
+
+		snap := board.Snapshot()
+		assert.Equal(t, rawwatch.StateRunning, snap.State)
+		assert.Empty(t, snap.LastError)
+
+		// Add a second Crush project AFTER startup (no config reload) whose
+		// crush.db exceeds the 4 KiB outbox limit.
+		proj2Dir := filepath.Join(t.TempDir(), "proj-2")
+		proj2Data := filepath.Join(t.TempDir(), "crush-2")
+		require.NoError(t, os.MkdirAll(proj2Dir, 0o700))
+		require.NoError(t, os.MkdirAll(proj2Data, 0o700))
+		conn, err := sql.Open("sqlite3", filepath.Join(proj2Data, parser.CrushDBName))
+		require.NoError(t, err)
+		_, err = conn.ExecContext(t.Context(), `CREATE TABLE sessions (id TEXT PRIMARY KEY, body TEXT)`)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(t.Context(), `INSERT INTO sessions (id, body) VALUES ('s1', ?)`, strings.Repeat("z", 8192))
+		require.NoError(t, err)
+		require.NoError(t, conn.Close())
+
+		writeProjects([]map[string]string{
+			{"path": filepath.ToSlash(proj1Dir), "data_dir": filepath.ToSlash(proj1Data)},
+			{"path": filepath.ToSlash(proj2Dir), "data_dir": filepath.ToSlash(proj2Data)},
+		})
+
+		// Periodic audit discovers proj-2, hits outbox capacity, and status
+		// MUST surface the degradation rather than discarding it.
+		time.Sleep(15 * time.Minute)
+		synctest.Wait()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State)
+		assert.Equal(t, "local outbox is full", snap.LastError)
+		assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "no queued uploads")
+
+		// Removing Crush from configuration on reload clears the warning.
+		runner.Reload(makeCfg(map[parser.AgentType][]string{
+			parser.AgentCodex: {codexDir},
+		}))
+		synctest.Wait()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateRunning, snap.State)
+		assert.Empty(t, snap.LastError)
 
 		runner.Stop()
 	})
