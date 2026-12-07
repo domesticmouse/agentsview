@@ -5,10 +5,6 @@ import { EmbeddingsService } from "../../api/generated/index.js";
 import type { VectorBuildStatus } from "../../api/generated/index.js";
 import { ApiError } from "../../api/runtime.js";
 
-const { mockCopyToClipboard } = vi.hoisted(() => ({
-  mockCopyToClipboard: vi.fn(),
-}));
-
 vi.mock("../../api/runtime.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/runtime.js")>();
   return {
@@ -27,10 +23,6 @@ vi.mock("../../api/generated/index.js", async (importOriginal) => {
     },
   };
 });
-
-vi.mock("../../utils/clipboard.js", () => ({
-  copyToClipboard: mockCopyToClipboard,
-}));
 
 // @ts-ignore
 import SemanticSetupHelp from "./SemanticSetupHelp.svelte";
@@ -113,8 +105,7 @@ describe("SemanticSetupHelp", () => {
     embeddingsService.getApiV1EmbeddingsStatus.mockReset();
     embeddingsService.postApiV1EmbeddingsBuild.mockReset();
     embeddingsService.postApiV1EmbeddingsSetup.mockReset();
-    mockCopyToClipboard.mockReset();
-    mockCopyToClipboard.mockResolvedValue(true);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
   });
 
   afterEach(() => {
@@ -182,14 +173,19 @@ describe("SemanticSetupHelp", () => {
       "https://agentsview.io/docs/semantic-search/#named-embeddings-servers",
     );
 
-    const copyButtons = document.body.querySelectorAll("button.kit-copy-btn");
-    expect(copyButtons.length).toBe(2);
-    (copyButtons[0] as HTMLButtonElement).click();
+    const configButton = document.querySelector<HTMLButtonElement>('button[aria-label="Copy config snippet"]')!;
+    const command = document.querySelector<HTMLElement>('[role="button"][aria-label="Copy command: agentsview index embeddings build"]')!;
+    expect(command.closest(".kit-copy-command")?.classList.contains("kit-copy-command--fill")).toBe(false);
+    configButton.click();
     await settle();
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("[vector]\nenabled = true");
-    (copyButtons[1] as HTMLButtonElement).click();
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("[vector]\nenabled = true");
+    command.click();
     await settle();
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("agentsview index embeddings build");
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("agentsview index embeddings build");
+    vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error("denied"));
+    command.click();
+    await settle();
+    expect(text()).toContain("Couldn't copy");
 
     unmount(component);
   });
