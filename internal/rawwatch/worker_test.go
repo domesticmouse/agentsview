@@ -1059,3 +1059,78 @@ func (p *orderedSelectiveFailProvider) PlanRawCapture(
 	}
 	return p.orderedAuditProvider.PlanRawCapture(ctx, source)
 }
+
+func TestWorkerFullSyncContinuesAcrossProviderAndSiblingFailuresWithoutTombstoningUncertainSources(t *testing.T) {
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(
+		t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{
+			SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.EnsureDevice(t.Context(), "device-a"))
+
+	claudeRoot := t.TempDir()
+	claudeKnown := filepath.Join(claudeRoot, "a-known.jsonl")
+	claudeSibling := filepath.Join(claudeRoot, "b-sibling.jsonl")
+	require.NoError(t, os.WriteFile(claudeKnown, []byte("known\n"), 0o600))
+
+	codexRoot := t.TempDir()
+	codexSession := filepath.Join(codexRoot, "codex.jsonl")
+
+	claudeProvider := &selectiveFailAuditProvider{
+		auditProvider: newAuditProvider(claudeRoot),
+		failName:      "a-known.jsonl",
+	}
+	codexProvider := newAuditProvider(codexRoot)
+	codexProvider.Def.Type = parser.AgentCodex
+
+	transport := &recordingRawUploadTransport{}
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 1)
+	t.Cleanup(auditor.Close)
+	worker := NewWorker(
+		[]parser.Provider{claudeProvider, codexProvider}, capturer, auditor,
+		rawupload.New(store, transport, "device-a"),
+	)
+
+	// Capture and upload a-known.jsonl cleanly first so it is checkpointed.
+	_, err = worker.HandleBatchStatus(t.Context(), syncpkg.WatchBatch{FullSync: true})
+	require.NoError(t, err)
+	require.Equal(t, 1, transport.commits)
+
+	// Now inject a planning failure on a-known.jsonl and add both a readable
+	// Claude sibling and an independent Codex session. FullSync must still
+	// capture and upload both readable files, return the error with Claude
+	// failed / Codex completed, and NOT tombstone a-known.jsonl.
+	claudeProvider.failErr = os.ErrPermission
+	require.NoError(t, os.WriteFile(claudeSibling, []byte("sibling\n"), 0o600))
+	require.NoError(t, os.WriteFile(codexSession, []byte("codex\n"), 0o600))
+
+	res, err := worker.HandleBatchStatus(t.Context(), syncpkg.WatchBatch{FullSync: true})
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, res.FailedProviders)
+	assert.Equal(t, []parser.AgentType{parser.AgentCodex}, res.CompletedProviders)
+	assert.Equal(t, 3, transport.commits,
+		"readable Claude sibling and independent Codex session must both upload during FullSync despite a-known.jsonl failure")
+
+	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, claudeRoot)
+	require.NoError(t, err)
+	latest, found, err := store.CaptureBase(t.Context(), rawcheckpoint.SourceIdentity{
+		Provider: parser.AgentClaude, ConfiguredRootID: configured.ID,
+		SourceKey: "a-known.jsonl",
+	})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, rawsync.ManifestSnapshot, latest.Kind,
+		"FullSync must not tombstone a source whose identity failed to resolve")
+
+	// Once a-known.jsonl recovers, FullSync completes cleanly for both providers.
+	claudeProvider.failErr = nil
+	res, err = worker.HandleBatchStatus(t.Context(), syncpkg.WatchBatch{FullSync: true})
+	require.NoError(t, err)
+	assert.Empty(t, res.FailedProviders)
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, res.CompletedProviders)
+}

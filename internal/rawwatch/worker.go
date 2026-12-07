@@ -97,20 +97,24 @@ func (w *Worker) HandleBatchStatus(
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if batch.FullSync {
-		status, err := w.auditAllFullLocked(ctx)
-		if err != nil {
-			return AuditAllResult{}, err
+		res, status, auditErr := w.auditAllFullLocked(ctx)
+		if ctx.Err() != nil {
+			return res, ctx.Err()
 		}
-		if err := w.drainLocked(ctx); err != nil {
-			return AuditAllResult{}, err
+		drainErr := w.drainLocked(ctx)
+		if auditErr != nil {
+			return res, auditErr
+		}
+		if drainErr != nil {
+			return res, drainErr
 		}
 		if status.degraded != 0 || !status.complete {
-			return AuditAllResult{}, fmt.Errorf(
+			return res, fmt.Errorf(
 				"%w: degraded=%d discovery_complete=%t",
 				ErrFullSyncIncomplete, status.degraded, status.complete,
 			)
 		}
-		return AuditAllResult{}, nil
+		return res, nil
 	}
 	if len(batch.ReconcileRoots) != 0 || len(batch.Renames) != 0 {
 		res, auditErr := w.auditAllWithStatusLocked(ctx)
@@ -344,22 +348,45 @@ func recordProviderAuditResult(
 	}
 }
 
-func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, error) {
-	status := fullAuditStatus{complete: true}
+func (w *Worker) auditAllFullLocked(ctx context.Context) (AuditAllResult, fullAuditStatus, error) {
+	var out AuditAllResult
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
+		out.Providers = append(out.Providers, provider.Definition().Type)
+	}
+	status := fullAuditStatus{complete: true}
+	var auditErr error
+	for _, provider := range w.providers {
+		if ctx.Err() != nil {
+			return out, status, ctx.Err()
+		}
+		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
+			continue
+		}
+		typ := provider.Definition().Type
 		result, err := w.auditor.AuditProviderFull(ctx, provider)
 		if err != nil {
-			return status, fmt.Errorf(
-				"rawwatch: full audit %s: %w", provider.Definition().Type, err,
-			)
+			if ctx.Err() != nil {
+				return out, status, ctx.Err()
+			}
+			status.complete = false
+			if !slices.Contains(out.FailedProviders, typ) {
+				out.FailedProviders = append(out.FailedProviders, typ)
+			}
+			auditErr = errors.Join(auditErr, fmt.Errorf(
+				"rawwatch: full audit %s: %w", typ, err,
+			))
+			continue
 		}
 		status.degraded += result.Degraded
 		status.complete = status.complete && result.Complete
+		if result.Complete && result.Degraded == 0 && !slices.Contains(out.CompletedProviders, typ) {
+			out.CompletedProviders = append(out.CompletedProviders, typ)
+		}
 	}
-	return status, nil
+	return out, status, auditErr
 }
 
 func (w *Worker) drainLocked(ctx context.Context) error {

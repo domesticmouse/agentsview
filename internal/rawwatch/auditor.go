@@ -583,17 +583,31 @@ func (a *Auditor) auditProviderFull(
 	}
 	discovered := make([]discoveredSource, 0, len(sources))
 	present := make(map[string]map[string]struct{})
+	var captureErr error
 	for _, source := range sources {
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
 		plan, supported, err := parser.ResolveRawCapturePlan(ctx, provider, source)
 		if err != nil {
-			return AuditResult{}, err
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			discovery.Complete = false
+			captureErr = errors.Join(captureErr, err)
+			continue
 		}
 		if !supported {
 			continue
 		}
 		root, err := a.store.ResolveConfiguredRoot(ctx, source.Provider, plan.ConfiguredRoot)
 		if err != nil {
-			return AuditResult{}, err
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			discovery.Complete = false
+			captureErr = errors.Join(captureErr, err)
+			continue
 		}
 		if present[root.ID] == nil {
 			present[root.ID] = make(map[string]struct{})
@@ -654,6 +668,9 @@ func (a *Auditor) auditProviderFull(
 		}
 	}
 	for _, item := range discovered {
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
 		capture, err := a.capturer.Capture(ctx, provider, item.source)
 		result.Visited++
 		if errors.Is(err, rawcapture.ErrSourceChanged) {
@@ -662,7 +679,12 @@ func (a *Auditor) auditProviderFull(
 			continue
 		}
 		if err != nil {
-			return result, err
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			degradedRootIDs[item.rootID] = struct{}{}
+			captureErr = errors.Join(captureErr, err)
+			continue
 		}
 		switch capture.Status {
 		case rawcapture.StatusCaptured:
@@ -684,7 +706,7 @@ func (a *Auditor) auditProviderFull(
 			)
 		}
 	}
-	return result, nil
+	return result, captureErr
 }
 
 func rawAuditRootsComplete(ctx context.Context, roots []parser.WatchRoot) bool {
