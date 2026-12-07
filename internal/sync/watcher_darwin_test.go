@@ -1593,6 +1593,171 @@ func TestDarwinWatcherObserverOnlyRootRecoversWhileDispatchPaused(t *testing.T) 
 		"archive-owned root must reopen once local archive dispatch resumes")
 }
 
+func TestDarwinWatcherObserverOnlyRootDropReconcilesIndividuallyWhileDispatchPaused(t *testing.T) {
+	base := t.TempDir()
+	observerRoot := filepath.Join(base, "capture-only")
+	otherRoot := filepath.Join(base, "other-sessions")
+	require.NoError(t, os.Mkdir(observerRoot, 0o700))
+	require.NoError(t, os.Mkdir(otherRoot, 0o700))
+
+	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
+	require.NoError(t, err)
+	backend.retryInitial = 5 * time.Millisecond
+	backend.retryMax = 10 * time.Millisecond
+
+	var sinksMu sync.Mutex
+	sinks := make(map[string]func([]fsevents.Event))
+	created := make(map[string]int)
+	closed := make(map[string]int)
+	backend.newStream = func(root string, sink func([]fsevents.Event)) (darwinStream, error) {
+		sinksMu.Lock()
+		sinks[root] = sink
+		created[root]++
+		sinksMu.Unlock()
+		return &handoffRecordingStream{close: func() {
+			sinksMu.Lock()
+			closed[root]++
+			sinksMu.Unlock()
+		}}, nil
+	}
+	sinkFor := func(root string) func([]fsevents.Event) {
+		sinksMu.Lock()
+		defer sinksMu.Unlock()
+		sink := sinks[root]
+		require.NotNil(t, sink, "no native stream for %s", root)
+		return sink
+	}
+	counts := func(root string) (int, int) {
+		sinksMu.Lock()
+		defer sinksMu.Unlock()
+		return created[root], closed[root]
+	}
+
+	var pollingCalls atomic.Int32
+	primaryBatches := make(chan WatchBatch, 32)
+	observedBatches := make(chan WatchBatch, 64)
+	watcher, err := newWatcherWithBackendOptions(
+		500*time.Millisecond,
+		20*time.Millisecond,
+		func(_ context.Context, batch WatchBatch) error {
+			primaryBatches <- batch
+			return nil
+		},
+		backend,
+		defaultWatchBatchMaxEntries,
+		defaultWatchBatchMaxPathBytes,
+		WatcherOptions{
+			OnObservedBatch: func(batch WatchBatch) {
+				observedBatches <- batch
+			},
+			OnPollingRequired: func(PollingObligation) error {
+				pollingCalls.Add(1)
+				return nil
+			},
+			OnPollingReleased: func(string) error { return nil },
+			OnCoverageDegraded: func([]string) error {
+				pollingCalls.Add(1)
+				return nil
+			},
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(watcher.Stop)
+
+	results := watcher.RegisterRoots([]WatchRoot{
+		{
+			Path:      observerRoot,
+			Recursive: true,
+			Exists:    true,
+		},
+		{
+			Path:      otherRoot,
+			Recursive: true,
+			Exists:    true,
+			Scopes:    []WatchScope{{Agent: "agent-a", SyncDir: otherRoot}},
+		},
+	}, 10)
+	require.Equal(t, []RecursiveWatchResult{{Watched: 1}, {Watched: 1}}, results)
+	observerOpen := backend.logical[observerRoot].open.Load
+
+	// Start collecting with local archive dispatch paused (idle-paused state).
+	require.NoError(t, watcher.StartCollecting())
+
+	// A dropped or must-rescan delivery on a capture-only recursive root must
+	// reconcile only that root without closing streams or entering global fallback.
+	sinkFor(observerRoot)([]fsevents.Event{{Flags: fseventFlagMustScanSubDirs}})
+	reconcile := waitForDarwinBatch(t, observedBatches, func(batch WatchBatch) bool {
+		return slices.Contains(batch.ReconcileRoots, observerRoot)
+	})
+	assert.Equal(t, []string{observerRoot}, reconcile.ReconcileRoots)
+	assert.False(t, reconcile.FullSync, "capture-only drop must not escalate to global fallback")
+
+	createdObs, closedObs := counts(observerRoot)
+	assert.Equal(t, 1, createdObs)
+	assert.Zero(t, closedObs)
+	createdOther, closedOther := counts(otherRoot)
+	assert.Equal(t, 1, createdOther)
+	assert.Zero(t, closedOther)
+	assert.Equal(t, darwinFallbackInactive, backend.fallbackPhaseValue())
+	assert.Zero(t, backend.fallbackActivations.Load())
+	assert.Zero(t, pollingCalls.Load())
+
+	// Other folders and the capture-only folder keep delivering live events
+	// while local archive dispatch remains paused.
+	otherFile := filepath.Join(otherRoot, "live.jsonl")
+	sinkFor(otherRoot)([]fsevents.Event{{
+		Path: otherFile, Flags: fseventFlagItemModified | fseventFlagItemIsFile,
+	}})
+	waitForDarwinBatch(t, observedBatches, func(batch WatchBatch) bool {
+		return slices.Contains(batch.Paths, otherFile)
+	})
+	observerFile := filepath.Join(observerRoot, "live.jsonl")
+	sinkFor(observerRoot)([]fsevents.Event{{
+		Path: observerFile, Flags: fseventFlagItemModified | fseventFlagItemIsFile,
+	}})
+	waitForDarwinBatch(t, observedBatches, func(batch WatchBatch) bool {
+		return slices.Contains(batch.Paths, observerFile)
+	})
+	assert.Empty(t, primaryBatches, "local archive dispatch must remain paused")
+
+	// When a drop hides replacement of the capture-only root, only that root
+	// recreates its stream and reopens via observer acknowledgement while other
+	// folders keep delivering live events.
+	oldSink := sinkFor(observerRoot)
+	require.NoError(t, os.Rename(observerRoot, observerRoot+".old"))
+	require.NoError(t, os.Mkdir(observerRoot, 0o700))
+	oldSink([]fsevents.Event{{Flags: fseventFlagMustScanSubDirs}})
+
+	require.Eventually(t, func() bool {
+		createdNow, closedNow := counts(observerRoot)
+		return createdNow == 2 && closedNow == 1 && observerOpen()
+	}, 5*time.Second, time.Millisecond,
+		"replaced capture-only root must recover its stream while archive dispatch is paused")
+
+	createdOther, closedOther = counts(otherRoot)
+	assert.Equal(t, 1, createdOther)
+	assert.Zero(t, closedOther, "other roots must keep their streams open")
+	assert.Equal(t, darwinFallbackInactive, backend.fallbackPhaseValue())
+	assert.Zero(t, backend.fallbackActivations.Load())
+	assert.Zero(t, pollingCalls.Load())
+
+	otherAfter := filepath.Join(otherRoot, "after-replace.jsonl")
+	sinkFor(otherRoot)([]fsevents.Event{{
+		Path: otherAfter, Flags: fseventFlagItemModified | fseventFlagItemIsFile,
+	}})
+	waitForDarwinBatch(t, observedBatches, func(batch WatchBatch) bool {
+		return slices.Contains(batch.Paths, otherAfter)
+	})
+	observerAfter := filepath.Join(observerRoot, "after-replace.jsonl")
+	sinkFor(observerRoot)([]fsevents.Event{{
+		Path: observerAfter, Flags: fseventFlagItemModified | fseventFlagItemIsFile,
+	}})
+	waitForDarwinBatch(t, observedBatches, func(batch WatchBatch) bool {
+		return slices.Contains(batch.Paths, observerAfter)
+	})
+	assert.Empty(t, primaryBatches, "local archive dispatch must remain paused")
+}
+
 func TestDarwinWatcherNativeCallbackDoesNotWaitForLifecycleLock(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))

@@ -730,12 +730,13 @@ func (b *darwinWatchBackend) consumeFSEvents(
 // keep native coverage and nothing moves to the unwatched poll.
 //
 // It returns false, leaving the backend-wide fallback in charge, when the
-// stream has no logical root (no scopes to reconcile) or the backend is
-// already in fallback or recovery, whose own authoritative pass owns
+// stream has no logical root (no scopes or fallback path to reconcile) or the
+// backend is already in fallback or recovery, whose own authoritative pass owns
 // coverage.
 func (b *darwinWatchBackend) signalRootDrop(registration darwinWatchRoot) bool {
 	state := registration.state
-	if state == nil || len(appendWatchScopeRoots(nil, state.plan.Scopes)) == 0 ||
+	if state == nil ||
+		(len(appendWatchScopeRoots(nil, state.plan.Scopes)) == 0 && state.plan.Path == "") ||
 		b.fallbackPhaseValue() != darwinFallbackInactive ||
 		darwinFallbackReason(b.fallbackReason.Load()) != darwinFallbackReasonNone {
 		return false
