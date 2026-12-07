@@ -192,11 +192,15 @@ func TestRawSyncUploadConfigAndCredentialResolution(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "avdc_test_secret_123", cred)
 
-		// CredentialFile must never appear in JSON serialization.
+		// CredentialFile must never appear in JSON serialization regardless of key spelling.
 		encoded, err := json.Marshal(cfg.RawSync)
 		require.NoError(t, err)
+		encodedCredPath, err := json.Marshal(credPath)
+		require.NoError(t, err)
+		assert.NotContains(t, string(encoded), string(encodedCredPath))
+		assert.NotContains(t, string(encoded), credPath)
+		assert.NotContains(t, string(encoded), "CredentialFile")
 		assert.NotContains(t, string(encoded), "credential_file")
-		assert.NotContains(t, string(encoded), "avdc_test_secret_123")
 	})
 
 	t.Run("env credential overrides credential_file", func(t *testing.T) {

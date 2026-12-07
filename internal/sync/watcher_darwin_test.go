@@ -1510,6 +1510,89 @@ func TestDarwinWatcherObserverOnlyRootRecreationResumesDelivery(t *testing.T) {
 	}
 }
 
+func TestDarwinWatcherObserverOnlyRootRecoversWhileDispatchPaused(t *testing.T) {
+	ancestor := t.TempDir()
+	observerRoot := filepath.Join(ancestor, "hermes-home")
+	archiveRoot := filepath.Join(ancestor, "archive-sessions")
+	require.NoError(t, os.Mkdir(observerRoot, 0o700))
+	require.NoError(t, os.Mkdir(archiveRoot, 0o700))
+
+	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
+	require.NoError(t, err)
+	primaryBatches := make(chan WatchBatch, 32)
+	observedBatches := make(chan WatchBatch, 32)
+	watcher, err := newWatcherWithBackendOptions(
+		500*time.Millisecond,
+		20*time.Millisecond,
+		func(_ context.Context, batch WatchBatch) error {
+			primaryBatches <- batch
+			return nil
+		},
+		backend,
+		defaultWatchBatchMaxEntries,
+		defaultWatchBatchMaxPathBytes,
+		WatcherOptions{
+			OnObservedBatch: func(batch WatchBatch) {
+				observedBatches <- batch
+			},
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(watcher.Stop)
+
+	results := watcher.RegisterRoots([]WatchRoot{
+		{
+			Path:   observerRoot,
+			Exists: true,
+		},
+		{
+			Path:      archiveRoot,
+			Recursive: true,
+			Exists:    true,
+			Scopes:    []WatchScope{{Agent: "agent-a", SyncDir: ancestor}},
+		},
+	}, 10)
+	require.Equal(t, RecursiveWatchResult{Watched: 1}, results[0])
+	require.Equal(t, RecursiveWatchResult{Watched: 1}, results[1])
+	observerOpen := backend.logical[observerRoot].open.Load
+	archiveOpen := backend.logical[archiveRoot].open.Load
+
+	// Start collecting with local archive dispatch paused (idle-paused state).
+	require.NoError(t, watcher.StartCollecting())
+
+	// Remove both roots and wait for both to detect loss while dispatch is paused.
+	require.NoError(t, os.RemoveAll(observerRoot))
+	require.NoError(t, os.RemoveAll(archiveRoot))
+	waitForDarwinBatch(t, observedBatches, func(batch WatchBatch) bool {
+		return slices.Contains(batch.ReconcileRoots, observerRoot)
+	})
+	require.Eventually(t, func() bool {
+		return !archiveOpen()
+	}, 5*time.Second, time.Millisecond,
+		"archive-owned root must detect loss before recreation")
+
+	require.NoError(t, os.Mkdir(observerRoot, 0o700))
+	require.NoError(t, os.Mkdir(archiveRoot, 0o700))
+	require.Eventually(t, observerOpen, 5*time.Second, time.Millisecond,
+		"observer-only root must recover while local archive dispatch is paused")
+
+	// Live writes in the recreated observer-only root reach OnObservedBatch
+	// immediately without resuming local archiving.
+	recreatedDB := filepath.Join(observerRoot, "state.db")
+	require.NoError(t, os.WriteFile(recreatedDB, []byte("v2"), 0o600))
+	waitForDarwinBatch(t, observedBatches, func(batch WatchBatch) bool {
+		return slices.Contains(batch.Paths, recreatedDB)
+	})
+	assert.Empty(t, primaryBatches, "local archive dispatch must remain paused")
+	assert.False(t, archiveOpen(),
+		"archive-owned root must wait for local archive acknowledgement before reopening")
+
+	// Resuming dispatch lets the archive-owned root acknowledge and reopen.
+	watcher.OpenDispatch()
+	require.Eventually(t, archiveOpen, 5*time.Second, time.Millisecond,
+		"archive-owned root must reopen once local archive dispatch resumes")
+}
+
 func TestDarwinWatcherNativeCallbackDoesNotWaitForLifecycleLock(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))

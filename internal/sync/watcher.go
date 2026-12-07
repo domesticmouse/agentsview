@@ -680,7 +680,11 @@ func (s *watchEventSink) Add(event backendEvent) {
 	s.absorbHandoff()
 	s.pending.AddBackendEvent(event)
 	if s.mirror != nil {
-		s.mirror.AddBackendEvent(event)
+		mirrorEvent := event
+		if !mirrorEvent.Lifecycle.observerOnly {
+			mirrorEvent.Lifecycle = backendLifecycleToken{}
+		}
+		s.mirror.AddBackendEvent(mirrorEvent)
 	}
 	s.mu.Unlock()
 }
@@ -944,6 +948,14 @@ func (s *watchEventSink) publishHandoff(batch *pendingWatchBatch) {
 	}
 }
 
+func retainObserverLifecycleTokens(m map[backendLifecycleToken]struct{}) {
+	for token := range m {
+		if !token.observerOnly {
+			delete(m, token)
+		}
+	}
+}
+
 // absorbHandoff runs only while mu is held. Native callbacks never acquire mu:
 // they publish one independently bounded accumulator and return immediately.
 func (s *watchEventSink) absorbHandoff() bool {
@@ -954,14 +966,16 @@ func (s *watchEventSink) absorbHandoff() bool {
 	s.pending.merge(batch)
 	if s.mirror != nil {
 		s.mirror.merge(batch)
-		clear(s.mirror.lifecycle)
+		retainObserverLifecycleTokens(s.mirror.lifecycle)
 	}
 	return true
 }
 
 // TakeMirror drains events observed since the last call for secondary
-// consumers without disturbing pending or retry batches or backend lifecycle
-// tokens.
+// consumers without disturbing pending or retry batches or archive-owned
+// backend lifecycle tokens. Observer-only lifecycle tokens (from scope-less
+// observer roots) are preserved so those roots can recover while local archive
+// dispatch is paused.
 func (s *watchEventSink) TakeMirror(
 	agentsForRoot func(string) []string,
 ) (WatchBatch, bool) {
@@ -971,7 +985,7 @@ func (s *watchEventSink) TakeMirror(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.absorbHandoff()
-	clear(s.mirror.lifecycle)
+	retainObserverLifecycleTokens(s.mirror.lifecycle)
 	return s.mirror.TakeWithRootAgents(agentsForRoot)
 }
 
@@ -1991,7 +2005,14 @@ func (w *Watcher) notifyObservedBatch() {
 		return
 	}
 	if batch, ok := w.eventSink.TakeMirror(w.agentsForRoot); ok {
+		tokens := batch.lifecycleTokens
+		batch.lifecycleTokens = nil
 		w.onObservedBatch(batch)
+		for _, token := range tokens {
+			if token.observerOnly {
+				token.gate.acknowledgeLifecycle(token.generation)
+			}
+		}
 	}
 }
 

@@ -166,8 +166,9 @@ type backendLifecycleGate interface {
 }
 
 type backendLifecycleToken struct {
-	gate       backendLifecycleGate
-	generation uint64
+	gate         backendLifecycleGate
+	generation   uint64
+	observerOnly bool
 }
 
 func (t backendLifecycleToken) valid() bool { return t.gate != nil }

@@ -20,6 +20,7 @@ type AuditResult struct {
 	Changed           int
 	Unsupported       int
 	PassFinished      bool
+	PassClean         bool
 	DiscoveryComplete bool
 	DiscoveryErr      error
 	Visited           int
@@ -436,6 +437,7 @@ func (a *Auditor) finishDiscoveryScan(
 				checkpoint.ObservationRevision,
 			)
 			if errors.Is(err, rawcheckpoint.ErrOutboxFull) {
+				scan.failed = true
 				result.Degraded++
 				continue
 			}
@@ -448,6 +450,7 @@ func (a *Auditor) finishDiscoveryScan(
 			}
 		}
 	}
+	result.PassClean = discoveryComplete && !scan.failed && result.Degraded == 0
 	a.stopDiscoveryScan(providerType)
 	return result, nil
 }

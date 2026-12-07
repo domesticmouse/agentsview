@@ -516,7 +516,11 @@ func (d *daemonRawSync) runActive(
 				d.board.RecordAuditError(reason)
 			case kind == stepBatch:
 				reconcileAuditFailures(auditRes, false)
-				d.board.RecordCaptureError(reason)
+				if len(auditRes.FailedProviders) > 0 {
+					d.board.RecordAuditError(reason)
+				} else {
+					d.board.RecordCaptureError(reason)
+				}
 			}
 		} else {
 			switch kind {

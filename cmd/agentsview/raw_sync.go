@@ -261,7 +261,7 @@ func classifyDaemonRawSyncConfigError(err error) string {
 }
 
 func rawSyncStoreLockedError() error {
-	return fmt.Errorf("%w: another raw-sync process (such as the daemon with [raw_sync] upload = true) holds the checkpoint lock; stop the daemon or set upload = false first", rawcheckpoint.ErrStoreLocked)
+	return fmt.Errorf("%w: another raw-sync process (such as the daemon with [raw_sync] upload = true) holds the checkpoint lock; stop the daemon, or set upload = false and restart it, first", rawcheckpoint.ErrStoreLocked)
 }
 
 func rawSyncErrorSuffix(err error) string {

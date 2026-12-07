@@ -120,18 +120,29 @@ func (w *Worker) HandleBatchStatus(
 		return res, w.drainLocked(ctx)
 	}
 	var out AuditAllResult
+	var captureErr error
 	for _, provider := range w.providers {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
 		typ := provider.Definition().Type
 		plan, err := provider.WatchPlan(ctx)
 		if err != nil {
-			return out, err
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			captureErr = errors.Join(captureErr, err)
+			continue
 		}
 		needsAudit := false
 		seen := make(map[string]struct{})
 		for _, path := range batch.Paths {
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
 			for _, root := range plan.Roots {
 				if !rawWatchPathWithin(root.Path, path) {
 					continue
@@ -140,7 +151,8 @@ func (w *Worker) HandleBatchStatus(
 					needsAudit = true
 					break
 				} else if err != nil {
-					return out, fmt.Errorf("rawwatch: inspect changed source: %w", err)
+					captureErr = errors.Join(captureErr, fmt.Errorf("rawwatch: inspect changed source: %w", err))
+					break
 				}
 				sources, err := parser.RawCaptureSourcesForChangedPath(
 					ctx, provider, parser.ChangedPathRequest{
@@ -148,12 +160,19 @@ func (w *Worker) HandleBatchStatus(
 					},
 				)
 				if err != nil {
-					return out, err
+					if ctx.Err() != nil {
+						return out, ctx.Err()
+					}
+					captureErr = errors.Join(captureErr, err)
+					continue
 				}
 				if len(sources) == 0 {
 					needsAudit = true
 				}
 				for _, source := range sources {
+					if ctx.Err() != nil {
+						return out, ctx.Err()
+					}
 					key := rawWatchSourceDedupKey(source)
 					if _, exists := seen[key]; exists {
 						continue
@@ -161,12 +180,16 @@ func (w *Worker) HandleBatchStatus(
 					seen[key] = struct{}{}
 					capture, err := w.capturer.Capture(ctx, provider, source)
 					if err != nil {
+						if ctx.Err() != nil {
+							return out, ctx.Err()
+						}
 						if errors.Is(err, rawcapture.ErrSourceChanged) ||
 							rawWatchPathMissing(path) {
 							needsAudit = true
 							continue
 						}
-						return out, fmt.Errorf("rawwatch: capture changed source: %w", err)
+						captureErr = errors.Join(captureErr, fmt.Errorf("rawwatch: capture changed source: %w", err))
+						continue
 					}
 					if capture.Status == rawcapture.StatusRejected {
 						if !slices.Contains(out.FailedProviders, typ) {
@@ -180,17 +203,31 @@ func (w *Worker) HandleBatchStatus(
 			}
 		}
 		if needsAudit {
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
 			res, err := w.auditor.AuditProvider(ctx, provider)
 			if err != nil {
+				if ctx.Err() != nil {
+					return out, ctx.Err()
+				}
 				if !slices.Contains(out.FailedProviders, typ) {
 					out.FailedProviders = append(out.FailedProviders, typ)
 				}
-				return out, err
+				captureErr = errors.Join(captureErr, err)
+				continue
 			}
 			recordProviderAuditResult(&out, typ, res)
 		}
 	}
-	return out, w.drainLocked(ctx)
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
+	drainErr := w.drainLocked(ctx)
+	if captureErr != nil {
+		return out, captureErr
+	}
+	return out, drainErr
 }
 
 func rawWatchSourceDedupKey(source parser.SourceRef) string {
@@ -283,7 +320,7 @@ func recordProviderAuditResult(
 			out.SoftError = fmt.Errorf("rawwatch: audit %s: %w", typ, ErrCaptureRejected)
 		}
 	}
-	if !softFailed && res.PassFinished && res.Complete &&
+	if !softFailed && res.PassFinished && res.PassClean && res.Complete &&
 		res.Degraded == 0 && res.Changed == 0 && res.Unsupported == 0 {
 		if !slices.Contains(out.CompletedProviders, typ) {
 			out.CompletedProviders = append(out.CompletedProviders, typ)

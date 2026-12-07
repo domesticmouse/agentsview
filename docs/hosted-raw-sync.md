@@ -756,9 +756,9 @@ when the daemon starts, the daemon logs the reason and retries with exponential
 backoff until the lock is free; conversely, to run
 `agentsview source raw backfill` or standalone `agentsview source raw watch`
 while `[raw_sync] upload = true` is active in the daemon, run
-`agentsview daemon stop` (or set `upload = false`) first. To inspect the local
-checkpoint, pending work, last accepted upload, retry time, failures, and
-coverage as path-free JSON, run `agentsview source raw status`.
+`agentsview daemon stop` (or set `upload = false` and restart the daemon) first.
+To inspect the local checkpoint, pending work, last accepted upload, retry time,
+failures, and coverage as path-free JSON, run `agentsview source raw status`.
 
 Deterministic rejections permanently block the rejected capture so independent
 sources can keep uploading. These include `invalid_request` and

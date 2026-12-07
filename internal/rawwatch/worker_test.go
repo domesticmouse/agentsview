@@ -737,3 +737,163 @@ func TestWorkerReportsCaptureRejectionsDuringAuditAndLiveBatch(t *testing.T) {
 	}
 	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, completed)
 }
+
+type selectiveFailAuditProvider struct {
+	*auditProvider
+	failName string
+	failErr  error
+}
+
+func (p *selectiveFailAuditProvider) PlanRawCapture(
+	ctx context.Context,
+	source parser.SourceRef,
+) (parser.RawCapturePlan, error) {
+	if p.failErr != nil && filepath.Base(source.DisplayPath) == p.failName {
+		return parser.RawCapturePlan{}, p.failErr
+	}
+	return p.auditProvider.PlanRawCapture(ctx, source)
+}
+
+func TestWorkerHandleBatchStatusCapturesAndUploadsReadableSiblingsAfterFailure(t *testing.T) {
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(
+		t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{
+			SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.EnsureDevice(t.Context(), "device-a"))
+
+	root := t.TempDir()
+	badPath := filepath.Join(root, "a-unreadable.jsonl")
+	goodPath := filepath.Join(root, "b-readable.jsonl")
+	require.NoError(t, os.WriteFile(badPath, []byte("bad\n"), 0o600))
+	require.NoError(t, os.WriteFile(goodPath, []byte("good\n"), 0o600))
+
+	provider := &selectiveFailAuditProvider{
+		auditProvider: newAuditProvider(root),
+		failName:      "a-unreadable.jsonl",
+		failErr:       os.ErrPermission,
+	}
+	transport := &recordingRawUploadTransport{}
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 16)
+	t.Cleanup(auditor.Close)
+	worker := NewWorker(
+		[]parser.Provider{provider}, capturer, auditor,
+		rawupload.New(store, transport, "device-a"),
+	)
+
+	// Mixed batch where the first sorted path fails must still capture and
+	// upload the later readable sibling while returning the failure so callers
+	// retain retry coverage for the failed path.
+	_, err = worker.HandleBatchStatus(t.Context(), syncpkg.WatchBatch{
+		Paths: []string{badPath, goodPath},
+	})
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.Equal(t, 1, transport.commits, "readable sibling must be captured and uploaded despite earlier path failure")
+
+	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, root)
+	require.NoError(t, err)
+	_, ok, err := store.CaptureBase(t.Context(), rawcheckpoint.SourceIdentity{
+		Provider: parser.AgentClaude, ConfiguredRootID: configured.ID,
+		SourceKey: "b-readable.jsonl",
+	})
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	// Once the failed source recovers, retrying the batch captures and uploads it.
+	provider.failErr = nil
+	_, err = worker.HandleBatchStatus(t.Context(), syncpkg.WatchBatch{
+		Paths: []string{badPath, goodPath},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, transport.commits)
+}
+
+type orderedAuditProvider struct {
+	*auditProvider
+	names []string
+}
+
+func (p *orderedAuditProvider) DiscoverRawCaptureSourcesEach(
+	ctx context.Context,
+	yield func(parser.SourceRef) error,
+) (bool, error) {
+	for _, name := range p.names {
+		if err := parser.ReportRawCaptureDiscoveryProgress(ctx); err != nil {
+			return false, err
+		}
+		if err := yield(parser.SourceRef{
+			Provider:    p.Def.Type,
+			Key:         name,
+			DisplayPath: filepath.Join(p.root, name),
+		}); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func TestWorkerAuditAllStatusRequiresPassCleanAcrossAllChunks(t *testing.T) {
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(
+		t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{
+			SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 2048,
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.EnsureDevice(t.Context(), "device-a"))
+
+	root := t.TempDir()
+	firstPath := filepath.Join(root, "first.jsonl")
+	secondPath := filepath.Join(root, "second.jsonl")
+	thirdPath := filepath.Join(root, "third.jsonl")
+	// first.jsonl exceeds the 2 KiB outbox limit -> StatusDegraded in an early
+	// chunk; second and third are tiny so the final chunk finishes with zero
+	// failures of its own.
+	require.NoError(t, os.WriteFile(firstPath, []byte(strings.Repeat("x", 3072)+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(secondPath, []byte("two\n"), 0o600))
+	require.NoError(t, os.WriteFile(thirdPath, []byte("three\n"), 0o600))
+
+	provider := &orderedAuditProvider{
+		auditProvider: newAuditProvider(root),
+		names:         []string{"first.jsonl", "second.jsonl", "third.jsonl"},
+	}
+	transport := &recordingRawUploadTransport{}
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 2)
+	t.Cleanup(auditor.Close)
+	worker := NewWorker(
+		[]parser.Provider{provider}, capturer, auditor,
+		rawupload.New(store, transport, "device-a"),
+	)
+
+	// Run through the entire multi-chunk pass while first.jsonl is degraded:
+	// even the final clean chunk must NOT mark the provider completed.
+	for range 6 {
+		res, auditErr := worker.AuditAllStatus(t.Context())
+		require.NoError(t, auditErr)
+		assert.Empty(t, res.CompletedProviders,
+			"clean final chunk must not mark provider completed after an earlier chunk hit StatusDegraded")
+	}
+	assert.Equal(t, 2, transport.commits, "healthy siblings still upload")
+
+	// Shrink first.jsonl so the next complete pass is clean across every chunk.
+	require.NoError(t, os.WriteFile(firstPath, []byte("one\n"), 0o600))
+	var completed []parser.AgentType
+	for range 8 {
+		res, auditErr := worker.AuditAllStatus(t.Context())
+		require.NoError(t, auditErr)
+		if len(res.CompletedProviders) > 0 {
+			completed = res.CompletedProviders
+			break
+		}
+	}
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, completed)
+	assert.Equal(t, 3, transport.commits)
+}

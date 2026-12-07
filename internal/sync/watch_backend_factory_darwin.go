@@ -2113,6 +2113,9 @@ func (b *darwinWatchBackend) accumulateReconcile(
 		if !meaningful && fallbackRoot != "" {
 			root := filepath.Clean(fallbackRoot)
 			meaningful = true
+			if token.valid() {
+				token.observerOnly = true
+			}
 			add(backendEvent{
 				Root: root, Op: backendOpReconcileRootChange, Lifecycle: token,
 			})

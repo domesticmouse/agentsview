@@ -1478,3 +1478,101 @@ func TestDaemonRawSyncLiveCaptureRejectionPersistsUntilCleanAuditOrProviderRemov
 		runner.Stop()
 	})
 }
+
+func TestDaemonRawSyncBatchAuditFailurePersistsAcrossIncompleteRetryAndUploadErrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "secret-token")
+		cfg := config.Config{
+			RawSync: config.RawSyncConfig{
+				Upload:            true,
+				Server:            "http://127.0.0.1:9999",
+				DeviceID:          "dev-batch-audit",
+				AllowInsecureHTTP: true,
+			},
+		}
+		board := rawwatch.NewStatusBoard(true)
+		var attempt atomic.Int32
+		rt := &fakeDaemonRawSyncRuntime{
+			auditProviders: []parser.AgentType{parser.AgentClaude},
+			batchResFn: func(syncpkg.WatchBatch) (rawwatch.AuditAllResult, error) {
+				switch attempt.Add(1) {
+				case 1:
+					// Embedded needsAudit/ReconcileRoots scan fails on an
+					// unreadable file beyond the first work limit.
+					return rawwatch.AuditAllResult{
+						Providers:       []parser.AgentType{parser.AgentClaude},
+						FailedProviders: []parser.AgentType{parser.AgentClaude},
+					}, os.ErrPermission
+				case 2:
+					// Retry starts a bounded scan that pauses before revisiting
+					// the unreadable file (no error, no CompletedProviders).
+					return rawwatch.AuditAllResult{
+						Providers: []parser.AgentType{parser.AgentClaude},
+					}, nil
+				case 3:
+					// Subsequent batch hits a transient upload error after
+					// capture finishes.
+					return rawwatch.AuditAllResult{
+						Providers: []parser.AgentType{parser.AgentClaude},
+					}, fmt.Errorf("%w: %w", rawwatch.ErrUpload, &rawclient.APIError{Status: 503, Code: "internal_error"})
+				default:
+					// Upload retry succeeds, yet audit still hasn't completed.
+					return rawwatch.AuditAllResult{
+						Providers: []parser.AgentType{parser.AgentClaude},
+					}, nil
+				}
+			},
+		}
+		runner := newDaemonRawSync(cfg, board, daemonRawSyncOptions{
+			SharedWatcher: true,
+			Debounce:      5 * time.Millisecond,
+			AuditInterval: time.Hour,
+			RetryInterval: time.Minute,
+			OpenRuntime: func(context.Context, config.Config, rawSyncConnection, int) (daemonRawSyncRuntime, error) {
+				return rt, nil
+			},
+		})
+		runner.Start(t.Context())
+		synctest.Wait()
+		assert.Empty(t, board.Snapshot().LastError)
+
+		// Attempt 1: file-change scan fails on unreadable file.
+		runner.ObserveBatch(syncpkg.WatchBatch{ReconcileRoots: []string{"/claude"}})
+		time.Sleep(10 * time.Millisecond)
+		synctest.Wait()
+		snap := board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State)
+		assert.Equal(t, "permission denied", snap.LastError)
+
+		// Attempt 2 (retry tick): bounded retry pauses without revisiting the
+		// unreadable file; warning must NOT clear to "up to date".
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State)
+		assert.Equal(t, "permission denied", snap.LastError)
+		assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "up to date")
+
+		// Attempt 3: unrelated batch hits an upload error; upload later drains
+		// cleanly, yet the unresolved audit warning still persists.
+		runner.ObserveBatch(syncpkg.WatchBatch{Paths: []string{"/claude/other.jsonl"}})
+		time.Sleep(10 * time.Millisecond)
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State)
+		assert.Equal(t, "permission denied", snap.LastError)
+
+		// Periodic audit finishes a clean complete pass -> warning clears.
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateRunning, snap.State)
+		assert.Empty(t, snap.LastError)
+
+		runner.Stop()
+	})
+}

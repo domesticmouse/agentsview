@@ -86,12 +86,49 @@ func TestWatcherOnObservedBatchDeliversWhileDispatchPaused(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "timed out waiting for lifecycle-bearing handoff batch")
 	}
+	select {
+	case gen := <-gate.acknowledged:
+		require.FailNowf(t, "archive lifecycle token must not be acknowledged while paused", "got %d", gen)
+	default:
+	}
+
+	// An observer-only lifecycle token (from a scope-less raw-capture root)
+	// MUST be acknowledged right after OnObservedBatch delivers it, even while
+	// local archive dispatch stays paused.
+	observerGate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
+	observerToken := backendLifecycleToken{gate: observerGate, generation: 7, observerOnly: true}
+	watcher.eventSink.TryAccumulate(func(add func(backendEvent) bool) bool {
+		return add(backendEvent{
+			Root:      "/hermes-home",
+			Op:        backendOpReconcileRootChange,
+			Lifecycle: observerToken,
+		})
+	})
+
+	select {
+	case batch := <-observed:
+		assert.Equal(t, []string{"/hermes-home"}, batch.ReconcileRoots)
+		assert.Empty(t, batch.lifecycleTokens)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "timed out waiting for observer-only reconcile batch")
+	}
+	select {
+	case gen := <-observerGate.acknowledged:
+		assert.Equal(t, uint64(7), gen)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "observer-only lifecycle token must be acknowledged while dispatch is paused")
+	}
+	select {
+	case gen := <-gate.acknowledged:
+		require.FailNowf(t, "archive lifecycle token must remain unacknowledged while paused", "got %d", gen)
+	default:
+	}
 
 	watcher.OpenDispatch()
 	select {
 	case batch := <-primaryCalled:
 		assert.True(t, batch.FullSync)
-		assert.Equal(t, []backendLifecycleToken{token}, batch.lifecycleTokens)
+		assert.Contains(t, batch.lifecycleTokens, token)
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "timed out waiting for primary dispatch")
 	}
