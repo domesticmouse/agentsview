@@ -897,3 +897,65 @@ func TestWorkerAuditAllStatusRequiresPassCleanAcrossAllChunks(t *testing.T) {
 	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, completed)
 	assert.Equal(t, 3, transport.commits)
 }
+
+func TestWorkerReconcileAndAuditContinueAcrossProviderAndSiblingFailures(t *testing.T) {
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(
+		t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{
+			SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
+		},
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.EnsureDevice(t.Context(), "device-a"))
+
+	claudeRoot := t.TempDir()
+	claudeBad := filepath.Join(claudeRoot, "a-unreadable.jsonl")
+	claudeGood := filepath.Join(claudeRoot, "b-readable.jsonl")
+	require.NoError(t, os.WriteFile(claudeBad, []byte("bad\n"), 0o600))
+	require.NoError(t, os.WriteFile(claudeGood, []byte("good\n"), 0o600))
+
+	codexRoot := t.TempDir()
+	codexGood := filepath.Join(codexRoot, "session.jsonl")
+	require.NoError(t, os.WriteFile(codexGood, []byte("codex\n"), 0o600))
+
+	claudeProvider := &selectiveFailAuditProvider{
+		auditProvider: newAuditProvider(claudeRoot),
+		failName:      "a-unreadable.jsonl",
+		failErr:       os.ErrPermission,
+	}
+	codexAudit := newAuditProvider(codexRoot)
+	codexAudit.Def.Type = parser.AgentCodex
+
+	transport := &recordingRawUploadTransport{}
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 16)
+	t.Cleanup(auditor.Close)
+	worker := NewWorker(
+		[]parser.Provider{claudeProvider, codexAudit}, capturer, auditor,
+		rawupload.New(store, transport, "device-a"),
+	)
+
+	// A rename/reconcile batch hitting an unreadable Claude transcript must
+	// still capture and upload both the readable Claude sibling and the
+	// independent Codex session, while returning the error and marking only
+	// Claude failed (Codex completed cleanly).
+	res, err := worker.HandleBatchStatus(t.Context(), syncpkg.WatchBatch{
+		Renames: []syncpkg.WatchRename{{Path: claudeBad, Root: claudeRoot}},
+	})
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, res.FailedProviders)
+	assert.Equal(t, []parser.AgentType{parser.AgentCodex}, res.CompletedProviders)
+	assert.Equal(t, 2, transport.commits,
+		"readable Claude sibling and independent Codex session must both upload despite Claude failure")
+
+	// Once the unreadable Claude file recovers, the next audit captures and
+	// uploads it and marks both providers completed cleanly.
+	claudeProvider.failErr = nil
+	res, err = worker.AuditAllStatus(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, res.FailedProviders)
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, res.CompletedProviders)
+	assert.Equal(t, 3, transport.commits)
+}

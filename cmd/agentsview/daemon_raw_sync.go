@@ -46,6 +46,9 @@ func (r *rawSyncRuntime) Drain(ctx context.Context) error {
 }
 
 func (r *rawSyncRuntime) ClientSummary(ctx context.Context) (rawcheckpoint.ClientStatus, error) {
+	if r.activeRoots != nil {
+		return r.store.ClientSummaryForRoots(ctx, r.activeRoots)
+	}
 	return r.store.ClientSummary(ctx)
 }
 

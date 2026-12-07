@@ -3045,7 +3045,7 @@
   "status_bar_codex_cloud_last_success": "最後に成功した同期: {time}",
   "status_bar_codex_cloud_homes": "Codex ホーム: {homes}",
   "status_bar_raw_sync_starting": "Raw同期: 起動中",
-  "status_bar_raw_sync_up_to_date": "Raw同期: 最新",
+  "status_bar_raw_sync_up_to_date": "Raw同期: 待機中のアップロードなし",
   "status_bar_raw_sync_uploading": "Raw同期: {pending}件待機中",
   "status_bar_raw_sync_retrying": "Raw同期: 再試行中（{pending}件待機）",
   "status_bar_raw_sync_stalled": "Raw同期: 停止中（{hours}時間）",

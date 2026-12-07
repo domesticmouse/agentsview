@@ -113,11 +113,15 @@ func (w *Worker) HandleBatchStatus(
 		return AuditAllResult{}, nil
 	}
 	if len(batch.ReconcileRoots) != 0 || len(batch.Renames) != 0 {
-		res, err := w.auditAllWithStatusLocked(ctx)
-		if err != nil {
-			return res, err
+		res, auditErr := w.auditAllWithStatusLocked(ctx)
+		if ctx.Err() != nil {
+			return res, ctx.Err()
 		}
-		return res, w.drainLocked(ctx)
+		drainErr := w.drainLocked(ctx)
+		if auditErr != nil {
+			return res, auditErr
+		}
+		return res, drainErr
 	}
 	var out AuditAllResult
 	var captureErr error
@@ -256,11 +260,15 @@ func (w *Worker) AuditAll(ctx context.Context) error {
 func (w *Worker) AuditAllStatus(ctx context.Context) (AuditAllResult, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	result, err := w.auditAllWithStatusLocked(ctx)
-	if err != nil {
-		return result, err
+	result, auditErr := w.auditAllWithStatusLocked(ctx)
+	if ctx.Err() != nil {
+		return result, ctx.Err()
 	}
-	return result, w.drainLocked(ctx)
+	drainErr := w.drainLocked(ctx)
+	if auditErr != nil {
+		return result, auditErr
+	}
+	return result, drainErr
 }
 
 // Drain uploads all currently ready generations until the durable retry fence
@@ -279,21 +287,29 @@ func (w *Worker) auditAllWithStatusLocked(ctx context.Context) (AuditAllResult, 
 		}
 		out.Providers = append(out.Providers, provider.Definition().Type)
 	}
+	var auditErr error
 	for _, provider := range w.providers {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
 		typ := provider.Definition().Type
 		res, err := w.auditor.AuditProvider(ctx, provider)
 		if err != nil {
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
 			if !slices.Contains(out.FailedProviders, typ) {
 				out.FailedProviders = append(out.FailedProviders, typ)
 			}
-			return out, fmt.Errorf("rawwatch: audit %s: %w", typ, err)
+			auditErr = errors.Join(auditErr, fmt.Errorf("rawwatch: audit %s: %w", typ, err))
+			continue
 		}
 		recordProviderAuditResult(&out, typ, res)
 	}
-	return out, nil
+	return out, auditErr
 }
 
 func recordProviderAuditResult(

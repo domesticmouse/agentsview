@@ -2971,7 +2971,7 @@
   "status_bar_codex_cloud_last_success": "上次成功同步：{time}",
   "status_bar_codex_cloud_homes": "Codex 主目录：{homes}",
   "status_bar_raw_sync_starting": "原始同步：正在启动",
-  "status_bar_raw_sync_up_to_date": "原始同步：已最新",
+  "status_bar_raw_sync_up_to_date": "原始同步：无排队上传",
   "status_bar_raw_sync_uploading": "原始同步：{pending} 待上传",
   "status_bar_raw_sync_retrying": "原始同步：正在重试（{pending} 待上传）",
   "status_bar_raw_sync_stalled": "原始同步：已停滞（{hours}小时）",

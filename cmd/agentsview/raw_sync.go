@@ -139,10 +139,11 @@ type rawSyncConnection struct {
 }
 
 type rawSyncRuntime struct {
-	store   *rawcheckpoint.Store
-	auditor *rawwatch.Auditor
-	worker  *rawwatch.Worker
-	roots   []syncpkg.WatchRoot
+	store       *rawcheckpoint.Store
+	auditor     *rawwatch.Auditor
+	worker      *rawwatch.Worker
+	roots       []syncpkg.WatchRoot
+	activeRoots map[parser.AgentType][]string
 }
 
 func (r *rawSyncRuntime) Close() error {
@@ -227,11 +228,33 @@ func openRawSyncRuntime(
 		rawupload.New(store, client, conn.DeviceID),
 	)
 	return &rawSyncRuntime{
-		store:   store,
-		auditor: auditor,
-		worker:  worker,
-		roots:   roots,
+		store:       store,
+		auditor:     auditor,
+		worker:      worker,
+		roots:       roots,
+		activeRoots: activeRootsForWatchRoots(roots),
 	}, nil
+}
+
+func activeRootsForWatchRoots(roots []syncpkg.WatchRoot) map[parser.AgentType][]string {
+	out := make(map[parser.AgentType][]string)
+	add := func(agent parser.AgentType, path string) {
+		if agent == "" || path == "" {
+			return
+		}
+		path = filepath.Clean(path)
+		if !slices.Contains(out[agent], path) {
+			out[agent] = append(out[agent], path)
+		}
+	}
+	for _, root := range roots {
+		for _, scope := range root.Scopes {
+			agent := parser.AgentType(scope.Agent)
+			add(agent, root.Path)
+			add(agent, scope.SyncDir)
+		}
+	}
+	return out
 }
 
 // classifyDaemonRawSyncConfigError maps connection/credential config errors to

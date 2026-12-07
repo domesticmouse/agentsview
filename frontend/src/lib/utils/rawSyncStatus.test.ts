@@ -25,7 +25,7 @@ describe("rawSyncStatusLine", () => {
   it("summarizes up-to-date state without warning", () => {
     const line = rawSyncStatusLine(baseStatus());
     expect(line).not.toBeNull();
-    expect(line!.summary).toBe("Raw sync: up to date");
+    expect(line!.summary).toBe("Raw sync: no queued uploads");
     expect(line!.warn).toBe(false);
     expect(line!.detail).toContain("Last capture: Never");
     expect(line!.detail).toContain("Last accepted upload: Never");

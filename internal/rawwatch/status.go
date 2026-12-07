@@ -480,7 +480,7 @@ func formatStateLine(status UploadStatus) string {
 		if status.LastError != "" {
 			return "error: " + status.LastError
 		}
-		return "up to date"
+		return "no queued uploads"
 	case StateStarting:
 		return "starting"
 	case StateConfigError:

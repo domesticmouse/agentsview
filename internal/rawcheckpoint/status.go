@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -41,16 +42,34 @@ type ClientStatus struct {
 // ClientStatus reads a consistent operational snapshot without exposing local
 // source paths, credentials, or captured bytes.
 func (s *Store) ClientStatus(ctx context.Context) (ClientStatus, error) {
-	return s.readClientStatus(ctx, true)
+	return s.readClientStatus(ctx, true, nil)
 }
 
 // ClientSummary reads the aggregate counts, outbox usage, and timestamps from
 // the checkpoint without scanning per-source or coverage rows.
 func (s *Store) ClientSummary(ctx context.Context) (ClientStatus, error) {
-	return s.readClientStatus(ctx, false)
+	return s.readClientStatus(ctx, false, nil)
 }
 
-func (s *Store) readClientStatus(ctx context.Context, includeDetails bool) (ClientStatus, error) {
+// ClientSummaryForRoots reads the same aggregate summary as ClientSummary while
+// restricting degraded coverage rows to the currently active integrations and
+// configured folders. Stored history, checkpoints, and pending-upload metrics
+// are preserved untouched.
+func (s *Store) ClientSummaryForRoots(
+	ctx context.Context,
+	activeRoots map[parser.AgentType][]string,
+) (ClientStatus, error) {
+	if activeRoots == nil {
+		activeRoots = map[parser.AgentType][]string{}
+	}
+	return s.readClientStatus(ctx, false, activeRoots)
+}
+
+func (s *Store) readClientStatus(
+	ctx context.Context,
+	includeDetails bool,
+	activeRoots map[parser.AgentType][]string,
+) (ClientStatus, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ClientStatus{}, fmt.Errorf("rawcheckpoint: begin status snapshot: %w", err)
@@ -143,6 +162,11 @@ func (s *Store) readClientStatus(ctx context.Context, includeDetails bool) (Clie
 			return ClientStatus{}, err
 		}
 		status.Coverage, err = clientCoverageStatuses(ctx, tx)
+		if err != nil {
+			return ClientStatus{}, err
+		}
+	} else if activeRoots != nil {
+		status.Coverage, err = clientDegradedCoverageStatusesForRoots(ctx, tx, activeRoots)
 		if err != nil {
 			return ClientStatus{}, err
 		}
@@ -336,6 +360,79 @@ func clientDegradedCoverageStatuses(
 		state, reason, degraded_at, recovered_at, updated_at FROM raw_coverage
 		WHERE state = 'degraded'
 		ORDER BY provider, configured_root_id`)
+}
+
+func clientDegradedCoverageStatusesForRoots(
+	ctx context.Context,
+	query checkpointQueryer,
+	activeRoots map[parser.AgentType][]string,
+) ([]CoverageState, error) {
+	if len(activeRoots) == 0 {
+		return nil, nil
+	}
+	allowed := make(map[parser.AgentType]map[string]struct{}, len(activeRoots))
+	addCandidate := func(provider parser.AgentType, root string) {
+		if root == "" {
+			return
+		}
+		set := allowed[provider]
+		if set == nil {
+			set = make(map[string]struct{})
+			allowed[provider] = set
+		}
+		if abs, err := filepath.Abs(root); err == nil {
+			set[filepath.Clean(abs)] = struct{}{}
+		}
+		if canonical, err := canonicalConfiguredRoot(root); err == nil {
+			set[canonical] = struct{}{}
+		}
+	}
+	for provider, roots := range activeRoots {
+		for _, root := range roots {
+			addCandidate(provider, root)
+			if filepath.Base(root) == "state.db" {
+				addCandidate(provider, filepath.Dir(root))
+			}
+		}
+	}
+	rows, err := query.QueryContext(ctx, `SELECT c.provider, c.configured_root_id, r.local_root,
+		c.state, c.reason, c.degraded_at, c.recovered_at, c.updated_at
+		FROM raw_coverage c
+		JOIN configured_roots r
+			ON r.id = c.configured_root_id AND r.provider = c.provider
+		WHERE c.state = 'degraded'
+		ORDER BY c.provider, c.configured_root_id`)
+	if err != nil {
+		return nil, fmt.Errorf("rawcheckpoint: read filtered coverage status: %w", err)
+	}
+	defer rows.Close()
+	var statuses []CoverageState
+	for rows.Next() {
+		var item CoverageState
+		var provider, localRoot string
+		var degradedAt, recoveredAt, updatedAt sql.NullString
+		if err := rows.Scan(
+			&provider, &item.ConfiguredRootID, &localRoot,
+			&item.State, &item.Reason,
+			&degradedAt, &recoveredAt, &updatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("rawcheckpoint: read filtered coverage status: %w", err)
+		}
+		item.Provider = parser.AgentType(provider)
+		if _, active := allowed[item.Provider][filepath.Clean(localRoot)]; !active {
+			continue
+		}
+		item.DegradedAt = parseOptionalTime(degradedAt)
+		item.RecoveredAt = parseOptionalTime(recoveredAt)
+		if parsed := parseOptionalTime(updatedAt); parsed != nil {
+			item.UpdatedAt = *parsed
+		}
+		statuses = append(statuses, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rawcheckpoint: read filtered coverage status: %w", err)
+	}
+	return statuses, nil
 }
 
 func queryCoverageStatuses(

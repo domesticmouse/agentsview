@@ -3079,7 +3079,7 @@
   "status_bar_codex_cloud_last_success": "Last successful sync: {time}",
   "status_bar_codex_cloud_homes": "Codex homes: {homes}",
   "status_bar_raw_sync_starting": "Raw sync: starting",
-  "status_bar_raw_sync_up_to_date": "Raw sync: up to date",
+  "status_bar_raw_sync_up_to_date": "Raw sync: no queued uploads",
   "status_bar_raw_sync_uploading": "Raw sync: {pending} pending",
   "status_bar_raw_sync_retrying": "Raw sync: retrying ({pending} pending)",
   "status_bar_raw_sync_stalled": "Raw sync: stalled ({hours}h)",

@@ -3105,7 +3105,7 @@
   "status_bar_codex_cloud_last_success": "Dernière synchronisation réussie\u202f: {time}",
   "status_bar_codex_cloud_homes": "Dossiers Codex\u202f: {homes}",
   "status_bar_raw_sync_starting": "Synchro brute : démarrage",
-  "status_bar_raw_sync_up_to_date": "Synchro brute : à jour",
+  "status_bar_raw_sync_up_to_date": "Synchro brute : aucun envoi en attente",
   "status_bar_raw_sync_uploading": "Synchro brute : {pending} en attente",
   "status_bar_raw_sync_retrying": "Synchro brute : nouvel essai ({pending} en attente)",
   "status_bar_raw_sync_stalled": "Synchro brute : bloquée ({hours} h)",

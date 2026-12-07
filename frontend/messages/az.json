@@ -3068,7 +3068,7 @@
   "status_bar_codex_cloud_last_success": "Son uğurlu sinxronizasiya: {time}",
   "status_bar_codex_cloud_homes": "Codex qovluqları: {homes}",
   "status_bar_raw_sync_starting": "Xam sinxronizasiya: başladılır",
-  "status_bar_raw_sync_up_to_date": "Xam sinxronizasiya: aktualdır",
+  "status_bar_raw_sync_up_to_date": "Xam sinxronizasiya: növbədə yükləmə yoxdur",
   "status_bar_raw_sync_uploading": "Xam sinxronizasiya: {pending} gözləyir",
   "status_bar_raw_sync_retrying": "Xam sinxronizasiya: yenidən cəhd ({pending} gözləyir)",
   "status_bar_raw_sync_stalled": "Xam sinxronizasiya: dayandı ({hours}s)",

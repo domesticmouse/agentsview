@@ -699,7 +699,7 @@ func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 	// Verify daemon status CLI output renders raw-sync health lines.
 	lines := rawSyncStatusLines(t.Context(), base, "", true)
 	require.NotEmpty(t, lines)
-	assert.Contains(t, lines[0], "raw-sync: up to date")
+	assert.Contains(t, lines[0], "raw-sync: no queued uploads")
 
 	// Unreachable server prints unavailable only when showUnavailable is true.
 	closedSrv := httptest.NewServer(http.NotFoundHandler())
@@ -1007,7 +1007,7 @@ func TestDaemonRawSyncOutboxCapacityDegradationReportsErrorNotUpToDate(t *testin
 		// Write a transcript larger than the isolated 1 KiB outbox limit so the
 		// initial audit hits ErrOutboxFull and marks root coverage degraded.
 		bigLine := fmt.Sprintf(`{"type":"user","uuid":"u1","sessionId":"big-1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"%s"}}`+"\n",
-			bytes.Repeat([]byte("x"), 2048))
+			bytes.Repeat([]byte("x"), 8192))
 		require.NoError(t, os.WriteFile(filepath.Join(projDir, "big-1.jsonl"), []byte(bigLine), 0o600))
 
 		cfg := config.Config{
@@ -1383,7 +1383,7 @@ func TestDaemonRawSyncSurfacesInitialClaudeDiscoveryFailureWhileUploadsContinue(
 	snap := board.Snapshot()
 	assert.Equal(t, rawwatch.StateError, snap.State)
 	assert.Equal(t, "permission denied", snap.LastError)
-	assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "up to date")
+	assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "no queued uploads")
 
 	// Restore permissions on the unreadable directory; the next periodic audit
 	// captures the previously hidden session and clears the warning.
@@ -1392,7 +1392,7 @@ func TestDaemonRawSyncSurfacesInitialClaudeDiscoveryFailureWhileUploadsContinue(
 		snap := board.Snapshot()
 		return manifestCount() >= 2 && snap.LastError == ""
 	}, 5*time.Second, 15*time.Millisecond)
-	assert.Contains(t, strings.Join(rawwatch.StatusLines(board.Snapshot()), "\n"), "up to date")
+	assert.Contains(t, strings.Join(rawwatch.StatusLines(board.Snapshot()), "\n"), "no queued uploads")
 }
 
 func TestDaemonRawSyncLiveCaptureRejectionPersistsUntilCleanAuditOrProviderRemoved(t *testing.T) {
@@ -1439,7 +1439,7 @@ func TestDaemonRawSyncLiveCaptureRejectionPersistsUntilCleanAuditOrProviderRemov
 		synctest.Wait()
 		snap := board.Snapshot()
 		assert.Equal(t, "capture rejected (source metadata exceeds limit)", snap.LastError)
-		assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "up to date")
+		assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "no queued uploads")
 
 		// An unrelated healthy live watch batch must NOT clear the rejection.
 		runner.ObserveBatch(syncpkg.WatchBatch{Paths: []string{"/healthy.jsonl"}})
@@ -1553,7 +1553,7 @@ func TestDaemonRawSyncBatchAuditFailurePersistsAcrossIncompleteRetryAndUploadErr
 		snap = board.Snapshot()
 		assert.Equal(t, rawwatch.StateError, snap.State)
 		assert.Equal(t, "permission denied", snap.LastError)
-		assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "up to date")
+		assert.NotContains(t, strings.Join(rawwatch.StatusLines(snap), "\n"), "no queued uploads")
 
 		// Attempt 3: unrelated batch hits an upload error; upload later drains
 		// cleanly, yet the unresolved audit warning still persists.
@@ -1572,6 +1572,137 @@ func TestDaemonRawSyncBatchAuditFailurePersistsAcrossIncompleteRetryAndUploadErr
 		snap = board.Snapshot()
 		assert.Equal(t, rawwatch.StateRunning, snap.State)
 		assert.Empty(t, snap.LastError)
+
+		runner.Stop()
+	})
+}
+
+func TestDaemonRawSyncDegradedCoverageClearedWhenFolderOrIntegrationRemovedOnReload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "")
+		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "")
+
+		dataDir := t.TempDir()
+		credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_cov_filter")
+
+		// Two Claude folders (one oversized to trigger outbox degradation, one
+		// healthy) plus a Codex folder so we can test removing only the
+		// degraded folder AND disabling the entire Claude integration.
+		claudeBadDir := filepath.Join(t.TempDir(), "claude-bad")
+		claudeGoodDir := filepath.Join(t.TempDir(), "claude-good")
+		codexDir := filepath.Join(t.TempDir(), "codex-sessions")
+		badProj := filepath.Join(claudeBadDir, "-tmp-big")
+		goodProj := filepath.Join(claudeGoodDir, "-tmp-good")
+		require.NoError(t, os.MkdirAll(badProj, 0o700))
+		require.NoError(t, os.MkdirAll(goodProj, 0o700))
+		require.NoError(t, os.MkdirAll(codexDir, 0o700))
+
+		bigLine := fmt.Sprintf(`{"type":"user","uuid":"u1","sessionId":"big-1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"%s"}}`+"\n",
+			bytes.Repeat([]byte("x"), 8192))
+		require.NoError(t, os.WriteFile(filepath.Join(badProj, "big-1.jsonl"), []byte(bigLine), 0o600))
+		smallLine := `{"type":"user","uuid":"u2","sessionId":"small-1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"ok"}}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(goodProj, "small-1.jsonl"), []byte(smallLine), 0o600))
+
+		makeCfg := func(agentDirs map[parser.AgentType][]string) config.Config {
+			return config.Config{
+				DataDir:   dataDir,
+				AgentDirs: agentDirs,
+				RawSync: config.RawSyncConfig{
+					Upload:         true,
+					Server:         "https://hub.example.test",
+					DeviceID:       "dev-cov-filter",
+					CredentialFile: credPath,
+				},
+			}
+		}
+
+		openIsolatedRuntime := func(ctx context.Context, appCfg config.Config, conn rawSyncConnection, auditLimit int) (daemonRawSyncRuntime, error) {
+			providers, roots, err := rawSyncProvidersAndRoots(ctx, appCfg)
+			if err != nil {
+				return nil, err
+			}
+			store, err := rawcheckpoint.OpenWithOptions(ctx, rawSyncCheckpointPath(appCfg.DataDir), rawcheckpoint.Options{
+				MaxOutboxBytes: 4096,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if err := store.EnsureDevice(ctx, conn.DeviceID); err != nil {
+				_ = store.Close()
+				return nil, err
+			}
+			if err := store.EnsureDestination(ctx, conn.Server); err != nil {
+				_ = store.Close()
+				return nil, err
+			}
+			capturer := rawcapture.New(store)
+			auditor := rawwatch.NewAuditor(store, capturer, auditLimit)
+			worker := rawwatch.NewWorker(providers, capturer, auditor, nil)
+			return &rawSyncRuntime{
+				store:       store,
+				auditor:     auditor,
+				worker:      worker,
+				roots:       roots,
+				activeRoots: activeRootsForWatchRoots(roots),
+			}, nil
+		}
+
+		initialCfg := makeCfg(map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeBadDir, claudeGoodDir},
+			parser.AgentCodex:  {codexDir},
+		})
+		board := rawwatch.NewStatusBoard(true)
+		runner := newDaemonRawSync(initialCfg, board, daemonRawSyncOptions{
+			SharedWatcher: true,
+			Debounce:      2 * time.Second,
+			AuditInterval: 15 * time.Minute,
+			RetryInterval: time.Minute,
+			OpenRuntime:   openIsolatedRuntime,
+		})
+		runner.Start(t.Context())
+		synctest.Wait()
+
+		// Both the oversized folder degraded AND the healthy folder queued one
+		// pending generation in the outbox.
+		snap := board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State)
+		assert.Equal(t, "local outbox is full", snap.LastError)
+		assert.Equal(t, 1, snap.PendingGenerations)
+
+		// Case 1: Remove only the degraded Claude folder on reload. The
+		// degraded warning must clear while the independent pending upload
+		// remains visible.
+		runner.Reload(makeCfg(map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeGoodDir},
+			parser.AgentCodex:  {codexDir},
+		}))
+		synctest.Wait()
+
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateRunning, snap.State)
+		assert.Empty(t, snap.LastError)
+		assert.Equal(t, 1, snap.PendingGenerations, "independent pending uploads must be preserved")
+
+		// Re-add the degraded folder -> stored degraded coverage warning
+		// resurfaces immediately because stored history was preserved.
+		runner.Reload(initialCfg)
+		synctest.Wait()
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateError, snap.State)
+		assert.Equal(t, "local outbox is full", snap.LastError)
+
+		// Case 2: Disable the entire Claude integration (leaving only Codex) ->
+		// degraded warning clears while pending upload metrics stay preserved.
+		runner.Reload(makeCfg(map[parser.AgentType][]string{
+			parser.AgentCodex: {codexDir},
+		}))
+		synctest.Wait()
+
+		snap = board.Snapshot()
+		assert.Equal(t, rawwatch.StateRunning, snap.State)
+		assert.Empty(t, snap.LastError)
+		assert.Equal(t, 1, snap.PendingGenerations, "pending uploads must remain visible after disabling an agent")
 
 		runner.Stop()
 	})

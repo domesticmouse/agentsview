@@ -3105,7 +3105,7 @@
   "status_bar_codex_cloud_last_success": "Última sincronización correcta: {time}",
   "status_bar_codex_cloud_homes": "Carpetas de Codex: {homes}",
   "status_bar_raw_sync_starting": "Sincronización raw: iniciando",
-  "status_bar_raw_sync_up_to_date": "Sincronización raw: al día",
+  "status_bar_raw_sync_up_to_date": "Sincronización raw: sin subidas en cola",
   "status_bar_raw_sync_uploading": "Sincronización raw: {pending} pendientes",
   "status_bar_raw_sync_retrying": "Sincronización raw: reintentando ({pending} pendientes)",
   "status_bar_raw_sync_stalled": "Sincronización raw: detenida ({hours} h)",

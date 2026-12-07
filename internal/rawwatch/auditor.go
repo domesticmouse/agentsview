@@ -134,6 +134,7 @@ func (a *Auditor) auditProviderBounded(
 
 	remaining := a.maxWork
 	seenPhysical := make(map[string]struct{}, a.maxWork)
+	var captureErr error
 	if scan.terminal != nil {
 		event := *scan.terminal
 		scan.terminal = nil
@@ -143,7 +144,7 @@ func (a *Auditor) auditProviderBounded(
 	}
 	for {
 		if traversalRemaining == 0 {
-			return result, nil
+			return result, captureErr
 		}
 		var event auditDiscoveryEvent
 		var ok bool
@@ -156,18 +157,19 @@ func (a *Auditor) auditProviderBounded(
 		if !ok {
 			result.PassFinished = true
 			a.stopDiscoveryScan(providerType)
-			return result, nil
+			return result, captureErr
 		}
 		if event.terminal {
-			return a.finishDiscoveryScan(
+			res, finishErr := a.finishDiscoveryScan(
 				ctx, providerType, scan, event, result, remaining, &traversalRemaining,
 			)
+			return res, errors.Join(captureErr, finishErr)
 		}
 		if event.progress {
 			traversalRemaining--
 			if traversalRemaining == 0 {
 				scan.resume = event.resume
-				return result, nil
+				return result, captureErr
 			}
 			close(event.resume)
 			continue
@@ -180,6 +182,15 @@ func (a *Auditor) auditProviderBounded(
 		}
 		identity, supported, err := a.rawCaptureSourceIdentity(ctx, provider, event.source)
 		if err != nil {
+			if a.runID == "" && ctx.Err() == nil {
+				scan.failed = true
+				captureErr = errors.Join(captureErr, err)
+				remaining--
+				if remaining == 0 {
+					return result, captureErr
+				}
+				continue
+			}
 			a.stopDiscoveryScan(providerType)
 			return result, err
 		}
@@ -187,7 +198,7 @@ func (a *Auditor) auditProviderBounded(
 			result.Unsupported++
 			scan.failed = true
 			if a.runID != "" && remaining == 0 {
-				return result, nil
+				return result, captureErr
 			}
 			continue
 		}
@@ -198,7 +209,7 @@ func (a *Auditor) auditProviderBounded(
 		physicalKey := rawWatchSourceDedupKey(event.source)
 		if _, duplicate := seenPhysical[physicalKey]; duplicate {
 			if a.runID != "" && remaining == 0 {
-				return result, nil
+				return result, captureErr
 			}
 			continue
 		}
@@ -228,17 +239,25 @@ func (a *Auditor) auditProviderBounded(
 			result.Changed++
 			scan.failed = true
 			if remaining == 0 {
-				return result, nil
+				return result, captureErr
 			}
 			continue
 		}
 		if err != nil {
+			if a.runID == "" && ctx.Err() == nil {
+				scan.failed = true
+				captureErr = errors.Join(captureErr, err)
+				if remaining == 0 {
+					return result, captureErr
+				}
+				continue
+			}
 			a.stopDiscoveryScan(providerType)
 			return result, err
 		}
 		result.countCapture(capture.Status, scan)
 		if remaining == 0 {
-			return result, nil
+			return result, captureErr
 		}
 	}
 }

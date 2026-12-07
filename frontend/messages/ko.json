@@ -2977,7 +2977,7 @@
   "status_bar_codex_cloud_last_success": "마지막 동기화 성공: {time}",
   "status_bar_codex_cloud_homes": "Codex 홈: {homes}",
   "status_bar_raw_sync_starting": "원본 동기화: 시작 중",
-  "status_bar_raw_sync_up_to_date": "원본 동기화: 최신 상태",
+  "status_bar_raw_sync_up_to_date": "원본 동기화: 대기 중인 업로드 없음",
   "status_bar_raw_sync_uploading": "원본 동기화: {pending}개 대기 중",
   "status_bar_raw_sync_retrying": "원본 동기화: 재시도 중 ({pending}개 대기)",
   "status_bar_raw_sync_stalled": "원본 동기화: 중단됨 ({hours}시간)",
