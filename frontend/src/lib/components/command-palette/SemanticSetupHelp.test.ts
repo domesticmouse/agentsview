@@ -108,7 +108,10 @@ describe("SemanticSetupHelp", () => {
     embeddingsService.getApiV1EmbeddingsStatus.mockReset();
     embeddingsService.postApiV1EmbeddingsBuild.mockReset();
     embeddingsService.postApiV1EmbeddingsSetup.mockReset();
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
   });
 
   afterEach(() => {
@@ -178,9 +181,15 @@ describe("SemanticSetupHelp", () => {
       "https://agentsview.io/docs/semantic-search/#named-embeddings-servers",
     );
 
-    const configButton = document.querySelector<HTMLButtonElement>('button[aria-label="Copy config snippet"]')!;
-    const command = document.querySelector<HTMLElement>('[role="button"][aria-label="Copy command: agentsview index embeddings build"]')!;
-    expect(command.closest(".kit-copy-command")?.classList.contains("kit-copy-command--fill")).toBe(false);
+    const configButton = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Copy config snippet"]',
+    )!;
+    const command = document.querySelector<HTMLElement>(
+      '[role="button"][aria-label="Copy command: agentsview index embeddings build"]',
+    )!;
+    expect(command.closest(".kit-copy-command")?.classList.contains("kit-copy-command--fill")).toBe(
+      false,
+    );
     configButton.click();
     await settle();
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("[vector]\nenabled = true");
