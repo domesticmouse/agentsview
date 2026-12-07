@@ -38,6 +38,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/rawsync"
+	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/service"
@@ -257,6 +258,7 @@ type Server struct {
 	rawSyncDeviceAuth RawSyncDeviceAuth
 	rawSyncCustody    RawSyncCustody
 	rawSyncStatus     RawSyncStatusReader
+	rawCaptureStatus  *rawwatch.StatusBoard
 	codexCloudStatus  *codexcloud.StatusBoard
 	rawSyncSchemaOnly bool
 	rawSyncUploads    RawSyncUploads
