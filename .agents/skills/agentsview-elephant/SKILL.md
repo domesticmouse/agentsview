@@ -1,26 +1,32 @@
 ---
 name: agentsview-elephant
 description: >-
-  Use before exploring, planning, reviewing, or modifying code in AgentsView to
-  load the EGM architectural map (EGM.md), subsystem contracts (**/EGM.md), and
-  active design specs in docs/internal/ and docs/agents/.
+  Use BEFORE searching files (grep, find, globbing, or opening source files) or
+  exploring, planning, reviewing, or modifying code in AgentsView to load the
+  EGM architectural map (EGM.md), subsystem contracts (**/EGM.md), and active
+  design specs in docs/internal/ and docs/agents/. Also re-run after modifying
+  public symbols, flags, schemas, or invariants once the corresponding EGM.md
+  contracts are updated.
 ---
 
 # AgentsView Elephant Context Loader
 
 Load AgentsView's Elephant-Goldfish Model (EGM) blueprints, package contracts,
-and design specifications before running broad codebase searches or editing
-source files.
+and design specifications **before searching files** (`grep`, `find`, globbing,
+or opening source files) or editing code, and re-run this skill after updating
+`EGM.md` contracts for public symbol, flag, schema, or invariant changes.
 
-## Loading Workflow (Before Exploring or Editing Code)
+## Loading Workflow (Before Searching Files or Editing Code)
 
-1. Read `EGM.md` at the repository root first to orient on system boundaries,
-   global invariants, global side effects, and verification commands.
+1. Consult this skill and read `EGM.md` at the repository root **before
+   searching files** (`grep`, `find`, globbing, or opening source files) to
+   orient on system boundaries, global invariants, global side effects, and
+   verification commands.
 2. Walk the EGM blueprint-to-package hierarchy top-down (`Hay` to `Peanuts`):
    read the relevant top-level blueprint (`cmd/EGM.md`, `internal/EGM.md`,
    `frontend/EGM.md`, `desktop/EGM.md`, `plugins/EGM.md`, or `scripts/EGM.md`),
    then read intermediate and leaf `EGM.md` contracts for every directory you
-   expect to touch **before** running broad greps or opening implementation
+   expect to touch **before** running file searches or opening implementation
    files.
 3. Load the matching active design spec(s) in `docs/internal/` and owning
    operational or domain guide(s) in `docs/agents/`, `frontend/AGENTS.md`,
@@ -124,8 +130,11 @@ Route to these owning files without duplicating their rules:
 
 ## Maintaining Contracts After Code Changes
 
-- When changing public interfaces, invariants, side effects, or verification
-  commands in a directory, update its `EGM.md` (and parent blueprint if
-  boundaries change), or run `/egm-drift-report` or `/egm-bootstrap` with
-  `target_filename="EGM.md"`.
+- After modifying **public symbols, flags, schemas, or invariants** (or
+  verification commands in a directory):
+  1. Update the corresponding directory `EGM.md` contract(s) (and parent
+     blueprint `EGM.md` when subsystem boundaries change).
+  2. Re-run this skill (`agentsview-elephant`) to re-check affected blueprints,
+     cross-cutting invariants, and routing entries (or run `/egm-drift-report`
+     or `/egm-bootstrap` with `target_filename="EGM.md"` for broader audits).
 - Never add `EGM.md` files under `docs/`.

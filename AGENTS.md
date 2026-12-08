@@ -37,6 +37,15 @@ service.
   private codebases, prompts, and credentials, tracked code, tests, fixtures,
   documentation, commit messages, and PR text must use synthetic data only.
 
+- **Before searching files and after contract changes:** Before searching files
+  (`grep`, `find`, globbing, or opening source files) or modifying code, load the
+  [`agentsview-elephant`](.agents/skills/agentsview-elephant/SKILL.md) skill to
+  read [EGM.md](EGM.md), relevant subsystem `EGM.md` contracts, and active
+  design specs. After modifying public symbols, flags, schemas, or invariants,
+  update the corresponding `EGM.md` contract(s) (and parent blueprint `EGM.md`
+  when subsystem boundaries change) and re-run `agentsview-elephant` to verify
+  affected contracts and routing (never add `EGM.md` files under `docs/`).
+
 Requests to review, analyze, or explain are read-only unless changes are also
 requested. More specific guides override broader ones. Rely on hooks and linters
 (`prek run`, `prek run --stage pre-push`, `make lint`, `make docs-check`) for
@@ -49,6 +58,7 @@ for project facts, setup, and commands.
 
 | When touching...                                                                        | Read first                                                                                    |
 | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Searching files, exploring code, or changing public symbols, flags, schemas, or invariants | [AgentsView Elephant skill](.agents/skills/agentsview-elephant/SKILL.md), [EGM blueprint](EGM.md) |
 | Features, bug fixes, tests, or test helpers (loopback listen, `deadlinetest`)           | [Testing rules](docs/agents/testing.md)                                                       |
 | SQLite, PostgreSQL, CockroachDB, ClickHouse, archive resync, or storage/backend tuning  | [Storage rules](docs/agents/storage.md)                                                       |
 | Watchers, polling, sync scheduling, background work, or memory investigations           | [Background work](docs/agents/background-work.md)                                             |
