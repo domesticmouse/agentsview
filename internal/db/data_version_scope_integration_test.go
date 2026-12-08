@@ -3152,7 +3152,7 @@ func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
 	ctx := t.Context()
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI},
-		db.ScopedDataVersionProviders(211, 212),
+		db.ScopedDataVersionProviders(214, 215),
 	)
 
 	const (
@@ -3199,7 +3199,7 @@ func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
 	cliSessionID := "antigravity-cli:" + agID
 	codexSessionID := "codex:" + codexID
 
-	// Simulate the pre-212 archive state where quoted USER_INPUT items truncated
+	// Simulate the pre-215 archive state where quoted USER_INPUT items truncated
 	// before the TextBlock quote.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
@@ -3208,22 +3208,22 @@ func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
 		); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 211`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 214`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 211`)
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 214`)
 		return err
 	}))
 	dbPath := database.Path()
 	require.NoError(t, database.Close())
 
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(212))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(215))
 	reopened, err := db.OpenIsolated(ctx, dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, codexSessionID))
-	assert.Equal(t, 211, reopened.GetSessionDataVersion(ctx, ideSessionID))
-	assert.Equal(t, 211, reopened.GetSessionDataVersion(ctx, cliSessionID))
+	assert.Equal(t, 214, reopened.GetSessionDataVersion(ctx, ideSessionID))
+	assert.Equal(t, 214, reopened.GetSessionDataVersion(ctx, cliSessionID))
 
 	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
 	t.Cleanup(reopenedEngine.Close)

@@ -766,14 +766,24 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Re-parse Codex, TraeX, Augure Code, and Open Interpreter sources in place;
 // source and session identities are unchanged.)
 // (211: backfill session_pr_links index from stored session metadata.)
-// (212: decode all CortexStepUserInput.items in Antigravity and Antigravity
+// (212: skip empty Antigravity CLI implicit/*.pb placeholders that have no
+// messages or usage events. Re-parse zero-message antigravity-cli implicit
+// rows in place so existing placeholders are removed while non-empty sessions
+// keep their identities unchanged.)
+// (213: observe repository touches for Antigravity CLI tool calls and Codex
+// code-mode exec tool calls. Re-parse Codex and Antigravity CLI sources in
+// place; source and session identities are unchanged.)
+// (214: mark the Antigravity CLI no-tool-call runner nudge as a system row so
+// it no longer counts as a user turn. Re-parse Antigravity CLI sources in
+// place; source and session identities are unchanged.)
+// (215: decode all CortexStepUserInput.items in Antigravity and Antigravity
 // CLI USER_INPUT steps so TextBlock quotes, PathScopeItem references, inline
 // slash commands, and multi-segment text are preserved while skipping
 // <runtime_info>. Re-parse Antigravity and Antigravity CLI sources in place;
 // source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 212
+	dataVersion                         = 215
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1074,6 +1084,8 @@ type DB struct {
 	readOnly              bool
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
+	blockedResultFilter   func([]Message) []Message
+	importedSignals       func(Session, []Message) SessionSignalUpdate
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
@@ -1104,6 +1116,7 @@ type DB struct {
 	// finding blocks) until then, so read-only tools and archives without
 	// extraction keep the strict boundary.
 	extractAllowCandidateFindings atomic.Bool
+	extractProjects               atomic.Pointer[extractProjectScope]
 
 	cursorMu     sync.RWMutex
 	cursorSecret []byte
@@ -3417,6 +3430,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"sessions", "friction_hash",
 			"ALTER TABLE sessions ADD COLUMN friction_hash TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"friction_findings", "error_group_key",
+			"ALTER TABLE friction_findings ADD COLUMN error_group_key TEXT",
 		},
 		{
 			"recall_extract_progress", "content_stamped_at",

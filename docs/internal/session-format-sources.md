@@ -831,8 +831,32 @@ fixtures retain this field; missing identities remain source-local.
   catalog-prices them; no persisted USD total is consumed.
 - **Agentsview:** `internal/parser/cowork.go`,
   `internal/parser/cowork_paths.go`, and `internal/parser/cowork_provider.go`.
+- **Merge into Claude (checked 2026-12-07):** Anthropic merged Cowork into the
+  main Claude chat starting
+  [2026-09-16](https://claude.com/resources/articles/cowork-is-now-claude). On
+  macOS with Claude Desktop 18.35363.2, two agentic test chats in the merged
+  chat both ran in Anthropic's cloud: one with an attached Mac folder (reached
+  through a `mcp__remote-devices__device_bash` tool), one without. Neither
+  wrote a `local_<uuid>.json`, a transcript under `local-agent-mode-sessions`
+  or `claude-code-sessions`, or anything under `~/.claude`. Each became an
+  ordinary `claude.ai/chat/<uuid>` conversation, which the
+  [Claude.ai export](#claudeai-export-claude-ai) provider imports. This
+  provider still reads sessions created before the merge. A Windows
+  contributor on [#1324](https://github.com/kenn-io/agentsview/issues/1324)
+  reported a second on-disk layout,
+  `<org>/<ws>/<8-hex>/.claude/projects/session/<id>.jsonl`, that this provider
+  does not read; it was not present on the macOS machine checked.
 
 ## Codex (`codex`)
+
+- **Code-mode tool paths (checked 2026-12-08):** Local Codex code-mode rollouts
+  record `exec` `custom_tool_call` inputs as JavaScript scripts calling
+  `tools.exec_command({...})`, `tools.apply_patch(...)`, and
+  `tools.view_image({...})`, including literal `const` bindings passed to
+  those calls. Reporting sync extracts literal `workdir`/`cwd`, file-path, and
+  `apply_patch` file headers from those structured `tools.*` arguments without
+  inspecting `cmd`/`command` shell text. Data version 213 reparses Codex
+  sources in place.
 
 - **Imported Claude Code sessions (rechecked 2026-12-05 at
   `c0d47262f33fdb866e2012baad52cf6584e37c03`):** Codex imports sessions from
@@ -1548,6 +1572,16 @@ fixtures retain this field; missing identities remain source-local.
   markers; Agentsview maps those to `tool_calls.file_path` and emits one tool
   call per file. `custom_tool_call` items carry the same patch text under
   `input` instead of a JSON `patch` argument.
+
+- **apply_patch outcomes (rechecked 2026-12-08):** A Codex CLI
+  `0.174.0-alpha.17` rollout from synthetic local patch attempts recorded
+  `custom_tool_call_output` without `status` for both a verification failure
+  (`apply_patch verification failed: …`) and a write failure (`Exit code: 1`,
+  `Wall time: … seconds`, `Output:`). The recorded success shape reproduced in
+  the parser fixture has the same envelope with `Exit code: 0`. The Codex
+  parser defaults these events to `completed`. Friction reads the outcome from
+  the final event for Codex `apply_patch` only, so backfill can recover
+  failures without rewriting archived events or needing the original rollout.
 
 - **Tool working directories (rechecked 2026-11-29):** The Codex
   [`exec_command` schema](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)
@@ -4620,6 +4654,28 @@ schemas keep their existing ordering behavior.
   publish its complete JSON schema.
 - **Usage and cost:** The export contains conversation content and timestamps,
   not authoritative token, cache, reasoning, credit, or USD accounting.
+- **Tool blocks (2026-12-07):** Agentic chats, including Cowork work since the
+  merge into Claude, keep their tools inside the assistant message: `text`,
+  `tool_use` (`id`, `name`, `input`), `tool_result` (`tool_use_id`,
+  `is_error`, a `content` array of text blocks), then `text`. The `tool_use`
+  `id` is a `cblk_` block ID that the `tool_result` repeats. This shape comes
+  from Claude Desktop 18.35363.2's IndexedDB cache of two synthetic chats; the
+  conversation-detail API response was not captured, so its field names are
+  unverified. The parser turns each named `tool_use` into a tool call with its
+  rendering inlined at its position in the text, and records each
+  `tool_result` with a matching ID earlier in the same message as a result
+  event, `errored` when `is_error` is true. Unmatched results and unnamed
+  calls are dropped. The transcript view shows a message's tool calls after
+  its prose, as it does for every provider. Claude.ai keeps a whole agentic
+  turn in one message, so its calls appear after all of the turn's text.
+  `TestParseClaudeAIDetail_ToolBlocks` and `TestImportClaudeAIStoresToolCalls`
+  cover this. Sync freshness does not change, so already-synced chats gain
+  tool calls only after Resync or a re-imported export;
+  `TestSyncClaudeAIResyncAddsToolCalls` covers the Resync path. A fetched chat
+  counts as unchanged only when its text and each tool call's name, category,
+  input, and result match, so a result that arrives after its call is stored
+  even though the text is the same (`TestImportClaudeAIStoresLateToolResult`,
+  `TestSyncClaudeAIStoresLateToolResult`).
 - **Agentsview:** `internal/parser/claude_ai.go` parses exports;
   `internal/importer/claude_ai_sync.go` imports browser-fetched chats through
   the shared runner in `internal/importer/browser_sync.go`.
@@ -5736,7 +5792,7 @@ schemas keep their existing ordering behavior.
   `file`/`directory` items as `@[path]` (preferring workspace-relative paths
   over `absolute_uri`), `slash_command` items as `/name`, and multi-segment
   text verbatim while skipping `<runtime_info>...</runtime_info>` items. Data
-  version 212 reparses `antigravity` and `antigravity-cli` sources in place.
+  version 215 reparses `antigravity` and `antigravity-cli` sources in place.
   The brain transcript needs no protobuf decoding: it is line-delimited JSON
   with named fields, verified 2026-09-26 against transcripts two Antigravity
   builds wrote, and it is read as untrusted structured input. Rechecked
@@ -5837,7 +5893,9 @@ schemas keep their existing ordering behavior.
 
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.
+
 - **Evidence:** `no-public-source`.
+
 - **Upstream:** Google's Antigravity product documentation and public
   repositories were searched 2026-07-19; no CLI persistence source, encryption
   specification, or authoritative protobuf schema was found. The independent
@@ -5852,6 +5910,7 @@ schemas keep their existing ordering behavior.
   `third_party/jetski/codeium_common_pb/codeium_common.proto`. These compiled
   descriptors name the fields consumed below, but the persistence writer
   remains closed source, so the evidence class remains `no-public-source`.
+
 - **Usage and cost:** SQLite `gen_metadata` and trajectory sidecars can carry
   input, output, thinking-output, cache-read, and model fields; output already
   includes thinking. In CLI 1.1.5 SQLite,
@@ -5876,6 +5935,7 @@ schemas keep their existing ordering behavior.
   (such as `gemini-2.0-flash-exp`). Data version 186 reparses existing
   `antigravity` and `antigravity-cli` sources in place. Agentsview avoids
   double counting and catalog-prices usage. No provider USD cost is consumed.
+
 - **Prompt envelope (checked 2026-11-01):** The brain transcript reported in
   [agentsview#2548](https://github.com/kenn-io/agentsview/issues/2548) wraps
   CLI prompts in `<USER_REQUEST>` alongside injected `<ADDITIONAL_METADATA>`
@@ -5888,6 +5948,19 @@ schemas keep their existing ordering behavior.
   rows, literal tags, incomplete envelopes, and empty requests retain their
   text. Evidence remains `no-public-source`. Ordinary sync repairs existing
   CLI messages and titles in place, even when source files are unchanged.
+
+- **Headless no-tool-call nudge (checked 2026-12-05):** Antigravity CLI 1.5.22
+  reported in
+  [agentsview#3625](https://github.com/kenn-io/agentsview/issues/3625) injects
+  a fixed `step_type` 14 user step (`You did not call any tools. ...`) when a
+  headless model turn answers without calling a tool. Agentsview marks a
+  normalized match as a system row with no visible dialogue unless it matches
+  a `history.jsonl` entry for the conversation (by `conversationId`, or for
+  untagged CLI 1.4.7 rows by text, workspace, and 60-second timestamp
+  proximity), so injected nudges do not raise `user_message_count` or bypass
+  automated-session classification. Evidence remains `no-public-source`. Data
+  version 214 reparses existing `antigravity-cli` sources in place.
+
 - **Agentsview:** `internal/parser/antigravity_cli.go`,
   `internal/parser/antigravity_crypto.go`,
   `internal/parser/antigravity_brain_transcript.go`, and
@@ -5916,6 +5989,7 @@ schemas keep their existing ordering behavior.
   when the value is missing or relative. The exact absolute workspace remains
   the CWD. The project label is derived from the path text without probing the
   recorded folder when filesystem discovery is disabled.
+
 - **Brain transcript tool outputs (checked 2026-12-01):** Antigravity CLI 1.5.15
   brain transcripts written under T3 Code ACP profiles and
   `~/.gemini/antigravity-cli/` log each tool call's output as its own
@@ -5936,6 +6010,7 @@ schemas keep their existing ordering behavior.
   steps, such as quota errors, and names no call IDs, so with a database it
   supplies only the content of cleared steps, as described under the
   `antigravity` entry.
+
 - **Change detection (checked 2026-10-20):** SQLite's
   [WAL-index format](https://sqlite.org/walformat.html#the_wal_index_or_shm_file)
   describes `-shm` as a transient index rather than database content.
@@ -5944,6 +6019,17 @@ schemas keep their existing ordering behavior.
   Main-database and WAL changes still resolve to their conversation. These are
   import-routing rules; the closed producer format and its evidence
   classification are unchanged.
+
+- **Tool paths (checked 2026-12-08):** Local Antigravity CLI tool calls record
+  file and directory paths in structured JSON arguments (`Path` on
+  `read_file`, `edit_file`, and `write_file`; `TargetFile` on `write_to_file`,
+  `replace_file_content`, and `multi_replace_file_content`; `AbsolutePath` /
+  `AbsolutePathURI` on `view_file`; `DirectoryPath` / `DirectoryPathURI` on
+  `list_dir`; `SearchPath` / `SearchPathURI` on `grep_search`; and `Cwd` when
+  a working directory is specified). Reporting sync extracts these structured
+  paths for repository touch observation. Data version 213 reparses
+  Antigravity CLI sources in place.
+
 - **Meta-harness ACP isolation (checked 2026-11-23):** Verified on Linux and
   macOS against T3 Code 0.1.11 launching `agy acp` (`cli-1.5.13`) with
   `--gemini-dir <stateDir>/providers/antigravity/<sha256(instanceId)>` and
