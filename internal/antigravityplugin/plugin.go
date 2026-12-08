@@ -339,11 +339,10 @@ func isWithinRoot(canonicalRoot, candidate string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rel, err := filepath.Rel(rootKey, candKey)
-	if err != nil {
-		return false, nil
+	if rel, err := filepath.Rel(rootKey, candKey); err == nil {
+		return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)), nil
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)), nil
+	return false, nil
 }
 
 type fileInspection struct {

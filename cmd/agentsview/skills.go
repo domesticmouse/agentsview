@@ -438,11 +438,10 @@ func skillsBaseDir(ctx context.Context, project bool) (string, error) {
 		return "", fmt.Errorf("skills: resolve working directory: %w", err)
 	}
 
-	root, err := gitRootDir(ctx, cwd)
-	if err != nil || root == "" {
-		return cwd, nil
+	if root, err := gitRootDir(ctx, cwd); err == nil && root != "" {
+		return root, nil
 	}
-	return root, nil
+	return cwd, nil
 }
 
 // gitRootDir resolves the git repository root containing cwd within a short

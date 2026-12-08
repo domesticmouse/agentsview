@@ -284,11 +284,8 @@ func collectAntigravityWarnings(projectRoot string, env antigravityEnv) []antigr
 	pluginsJSON := filepath.Join(projectRoot, ".agents", "plugins.json")
 	if _, err := os.Lstat(pluginsJSON); err == nil {
 		warnings = append(warnings, antigravityWarning{
-			Code: "plugins_json_present",
-			Message: fmt.Sprintf(
-				"%s is present; verify that Antigravity directory discovery under .agents/plugins/ remains active",
-				pluginsJSON,
-			),
+			Code:    "plugins_json_present",
+			Message: pluginsJSON + " is present; verify that Antigravity directory discovery under .agents/plugins/ remains active",
 		})
 	}
 
