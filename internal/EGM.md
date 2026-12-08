@@ -5,6 +5,7 @@ Internal Go packages implementing AgentsView's durable SQLite archive, provider 
 
 ## Subdirectories & Boundaries
 - `activity`: [./activity/EGM.md](./activity/EGM.md) - Backend-agnostic activity query resolution, single-pass streaming interval/run aggregation, cost allocation, and session paging.
+- `antigravityplugin`: [./antigravityplugin/EGM.md](./antigravityplugin/EGM.md) - Config-only project-scoped Antigravity trace-review plugin rendering, semantic JSON classification, symlink confinement, and atomic lifecycle management.
 - `apiclient`: [./apiclient/EGM.md](./apiclient/EGM.md) - Go HTTP client combining `oapi-codegen-dd/v3` generated methods with daemon transport setup, archive freshness tracking, and raw unbuffered requests.
 - `archivepush`: [./archivepush/EGM.md](./archivepush/EGM.md) - Coordinates single-replica pushes from local SQLite to PostgreSQL or ClickHouse with pricing refresh and friction review.
 - `archivesource`: [./archivesource/EGM.md](./archivesource/EGM.md) - Reads, caches SQLite index catalogs for, drains, rebuilds, and materializes retained provider history from Docbank backups or local archive directories.

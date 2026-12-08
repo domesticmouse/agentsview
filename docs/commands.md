@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-28
+last_edited: 2026-12-08
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -2675,6 +2675,53 @@ memory entry between those two commands without `--force`. To use a remote
 archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` where the
 agent starts the MCP server, and point the skill at the same server with
 [`agentsview skills install --server`](#agentsview-skills).
+
+______________________________________________________________________
+
+### `agentsview agent antigravity`
+
+Install, check, or remove a project-scoped Antigravity trace-review plugin
+under `<project>/.agents/plugins/agentsview-traces/`:
+
+```bash
+agentsview agent antigravity install [--dir <path>] [--force] [--format human|json] [--json]
+agentsview agent antigravity check [--dir <path>] [--format human|json] [--json]
+agentsview agent antigravity remove [--dir <path>] [--force] [--format human|json] [--json]
+```
+
+When you omit `--dir`, the command resolves the current Git repository root
+and exits with status `65` outside a repository instead of falling back to the
+working directory. Pass `--dir <path>` to target an explicit directory. All
+subcommands reject symlinks escaping the project root and never load or mutate
+`config.toml`, SQLite, or `~/.gemini/config/`.
+
+- `install`: Writes `plugin.json` (`0o644`, schema version `0.1.0`) and
+  `mcp_config.json` (`0o644`, registering `"agentsview"` with
+  `"command": "agentsview"` and `"args": ["mcp"]`) inside
+  `agentsview-traces/` (`0o755`). Uses semantic JSON comparison so
+  whitespace-only edits stay `current` without `--force`. Refuses with exit `1`
+  before writing either file if any managed file is `modified` or `invalid`, or
+  if a sibling plugin declares `"name": "agentsview-traces"`, unless `--force`
+  is set. Never overwrites a directory at a target file path even with
+  `--force`.
+- `check`: Strictly read-only inspection reporting per-file state (`missing`,
+  `current`, `stale`, `modified`, `invalid`), sibling plugin name collisions,
+  and local warnings. Exits `0` when the plugin is `ready` with no name
+  collision, or `1` otherwise. Warnings alone do not fail `check`.
+- `remove`: Deletes `plugin.json`, `mcp_config.json`, and `agentsview-traces/`
+  while leaving `.agents/plugins/`, `.agents/`, and `~/.gemini/config/`
+  intact. Exits `0` with no changes when already absent, and refuses with exit
+  `1` if either managed file was edited or extra entries exist inside
+  `agentsview-traces/` unless `--force` is set.
+
+Both `install` and `check` emit non-fatal warnings when `agentsview` is missing
+from or shadowed on `PATH` (`path_missing`, `path_mismatch`), when
+`AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` is set
+(`memory_env_shadowed`), when `AGENTSVIEW_NO_DAEMON=1` disables daemon
+auto-start (`daemon_auto_start_disabled`), or when `<project>/.agents/plugins.json`
+is present (`plugins_json_present`). Note that `agentsview mcp` exposes
+read-only queries across your full local archive (all archived repositories),
+not just `<project>`.
 
 ______________________________________________________________________
 

@@ -438,11 +438,17 @@ func skillsBaseDir(ctx context.Context, project bool) (string, error) {
 		return "", fmt.Errorf("skills: resolve working directory: %w", err)
 	}
 
-	opCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	root, err := gitrepo.Root(opCtx, cwd)
+	root, err := gitRootDir(ctx, cwd)
 	if err != nil || root == "" {
 		return cwd, nil
 	}
 	return root, nil
+}
+
+// gitRootDir resolves the git repository root containing cwd within a short
+// timeout.
+func gitRootDir(ctx context.Context, cwd string) (string, error) {
+	opCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return gitrepo.Root(opCtx, cwd)
 }

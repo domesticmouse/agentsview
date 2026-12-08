@@ -19,7 +19,7 @@ import (
 )
 
 func newAgentCommand() *cobra.Command {
-	group := &cobra.Command{Use: "agent", Short: "Set up coding agents", Long: "Connect Claude Code and Codex to conversation memory by installing skills, a SessionStart hook, and the agentsview MCP server.", GroupID: groupMeta}
+	group := &cobra.Command{Use: "agent", Short: "Set up coding agents", Long: "Connect Claude Code and Codex to conversation memory, and configure Antigravity projects for full trace review via the agentsview MCP server.", GroupID: groupMeta}
 	var force bool
 	mcp := true
 	cmd := agentsetup.NewCommand(agentsetup.Options{
@@ -63,6 +63,7 @@ func newAgentCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&force, "force", false,
 		"Overwrite edited skills and a different MCP entry")
 	group.AddCommand(cmd)
+	group.AddCommand(newAgentAntigravityCommand())
 	return group
 }
 

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-28
+last_edited: 2026-12-08
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -187,6 +187,7 @@ The memory profile's tool list is about 24 KB, and the same test holds it under
 | `agentsview agent setup`    | Claude Code and Codex | Recall skill, Claude search agent, memory-profile server, and SessionStart hook                          | Set up memory for installed clients. Use `--agent claude` or `--agent codex` to select one, and `--check` to inspect setup.                                   |
 | Plain MCP entry             | MCP clients           | Full or memory-profile tools only                                                                        | Use the [Quick Start](#quick-start) entry for tools without a recall skill guiding proactive search.                                                          |
 | `agentsview skills install` | Claude Code and Codex | Skill and Claude search agent only                                                                       | Install a skill with `--project` or `--server` and register a server named `agentsview` yourself. See the [CLI reference](/docs/commands/#agentsview-skills). |
+| `agentsview agent antigravity install` | Antigravity | Project-scoped `plugin.json` and `mcp_config.json` registering the full-profile `agentsview` MCP server | Upgrade opted-in projects from a global `--profile memory` entry to all ~24 trace-review tools without editing `~/.gemini/config/`. |
 
 To install the Claude Code plugin, make sure `agentsview` is on your `PATH`,
 then run:
@@ -231,6 +232,31 @@ For a remote archive with the focused profile, set `AGENTSVIEW_MEMORY_SERVER`,
 command flags always take precedence. Setting a token file without a server
 returns an error instead of falling back to the local archive, and PostgreSQL
 reads use your configured `default_pg` target.
+
+#### Antigravity
+
+In a repository where you want full trace review in Antigravity, run:
+
+```bash
+agentsview agent antigravity install
+```
+
+This creates `<project>/.agents/plugins/agentsview-traces/plugin.json` and
+`mcp_config.json` registering the `"agentsview"` stdio server with
+`agentsview mcp` (the full profile), without modifying `~/.gemini/config/`.
+Antigravity's workspace plugin precedence shadows a global `"agentsview"`
+(`--profile memory`) entry in that repository, exposing all ~24 trace-review
+tools through a single stdio process. Generated files contain no local binary
+paths, secrets, or build versions and are safe to commit to git.
+
+Because the full profile does not read `AGENTSVIEW_MEMORY_*` environment
+variables, the workspace server queries your local daemon/SQLite archive. It
+also grants read-only access to your entire local archive across all
+repositories, not only the current project. Run
+`agentsview agent antigravity check` to verify manifest state and local
+warnings (`PATH`, `AGENTSVIEW_MEMORY_*`, `AGENTSVIEW_NO_DAEMON=1`, or
+`.agents/plugins.json`), and run `agentsview agent antigravity remove` to roll
+back to global behavior.
 
 To check both this server's status and your installed client integrations, run
 `agentsview doctor memory`. Pass `--plugin-root` with the native package root to

@@ -17,6 +17,11 @@ func newCLISearchCommand(root *cobra.Command) *cobra.Command {
 	clisearch.SetKeywords(directCLICommand(directCLICommand(root, "session"), "export"), "raw source JSONL")
 	// Prioritize explicit MCP queries over generic daemon startup.
 	clisearch.SetKeywords(directCLICommand(root, "mcp"), "MCP")
+	if antigravity := directCLICommand(directCLICommand(root, "agent"), "antigravity"); antigravity != nil {
+		for _, sub := range []string{"install", "check", "remove"} {
+			clisearch.SetKeywords(directCLICommand(antigravity, sub), "antigravity plugin trace review")
+		}
+	}
 	cmd := clisearch.NewCommand(root, clisearch.Options{
 		Synonyms: map[string][]string{
 			"conversation": {"session"}, "chat": {"session"}, "transcript": {"session"},
