@@ -129,6 +129,141 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			want: ParsedMessage{Role: RoleUser, Content: "/plan Summarize calc.py", DialogueText: new("/plan Summarize calc.py")},
 		},
 		{
+			name: "trailing TextBlock quote after prompt text",
+			kind: 14,
+			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 2, wire: pbWireBytes, bytes: []byte("Quote: @[Quote] ")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("Quote: ")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestTextBlockItem(`"Working tree" is clean.`, "Quote")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" ")}})},
+			})}),
+			want: ParsedMessage{
+				Role:         RoleUser,
+				Content:      "Quote:\n\n> \"Working tree\" is clean.",
+				DialogueText: new("Quote:\n\n> \"Working tree\" is clean."),
+			},
+		},
+		{
+			name: "multiline TextBlock quote preserves internal blank lines",
+			kind: 14,
+			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("Check:\n")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestTextBlockItem("line 1\r\n\r\nline 3", "Quote")},
+			})}),
+			want: ParsedMessage{
+				Role:         RoleUser,
+				Content:      "Check:\n\n> line 1\n>\n> line 3",
+				DialogueText: new("Check:\n\n> line 1\n>\n> line 3"),
+			},
+		},
+		{
+			name: "leading TextBlock quote followed by prompt text",
+			kind: 14,
+			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 2, wire: pbWireBytes, bytes: []byte("@[Quote] what does this mean?")},
+				{num: 3, wire: pbWireBytes, bytes: agTestTextBlockItem("Quoted", "Quote")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" what does this mean?")}})},
+			})}),
+			want: ParsedMessage{
+				Role:         RoleUser,
+				Content:      "> Quoted\n\nwhat does this mean?",
+				DialogueText: new("> Quoted\n\nwhat does this mean?"),
+			},
+		},
+		{
+			name: "standalone TextBlock quote does not fall back to user_response",
+			kind: 14,
+			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 2, wire: pbWireBytes, bytes: []byte("@[Quote] ")},
+				{num: 3, wire: pbWireBytes, bytes: agTestTextBlockItem("Quoted", "Quote")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" ")}})},
+			})}),
+			want: ParsedMessage{
+				Role:         RoleUser,
+				Content:      "> Quoted",
+				DialogueText: new("> Quoted"),
+			},
+		},
+		{
+			name: "multiple TextBlock quotes interleaved and consecutive",
+			kind: 14,
+			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("For ")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestTextBlockItem("First", "Quote")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" I want ")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestTextBlockItem("Second", "Quote")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" ")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestTextBlockItem("Third", "Quote")},
+			})}),
+			want: ParsedMessage{
+				Role:         RoleUser,
+				Content:      "For\n\n> First\n\nI want\n\n> Second\n\n> Third",
+				DialogueText: new("For\n\n> First\n\nI want\n\n> Second\n\n> Third"),
+			},
+		},
+		{
+			name: "PathScopeItem file prefers relative path and directory decodes URI",
+			kind: 14,
+			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("Review ")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestPathScopeItem(1, "file:///tmp/ws/docs/spec.md", "file:///tmp/ws", "docs/spec.md")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" and ")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestPathScopeItem(2, "file:///tmp/my%20ws/pkg", "", "")},
+			})}),
+			want: ParsedMessage{
+				Role:         RoleUser,
+				Content:      "Review @[docs/spec.md] and @[/tmp/my ws/pkg]",
+				DialogueText: new("Review @[docs/spec.md] and @[/tmp/my ws/pkg]"),
+			},
+		},
+		{
+			name: "multiple slash commands and inline slash command",
+			kind: 14,
+			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 3, wire: pbWireBytes, bytes: agTestSlashItem("plan")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" ")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestSlashItem("review")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" check ")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestSlashItem("tests")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" now")}})},
+			})}),
+			want: ParsedMessage{
+				Role:         RoleUser,
+				Content:      "/plan /review check /tests now",
+				DialogueText: new("/plan /review check /tests now"),
+			},
+		},
+		{
+			name: "multi-segment pasted text omits runtime_info",
+			kind: 14,
+			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("Header")}})},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("\n")}})},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("\n")}})},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("Body")}})},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("<runtime_info>harness</runtime_info>")}})},
+			})}),
+			want: ParsedMessage{
+				Role:         RoleUser,
+				Content:      "Header\n\nBody",
+				DialogueText: new("Header\n\nBody"),
+			},
+		},
+		{
+			name: "empty TextBlock is ignored without emitting blockquote",
+			kind: 14,
+			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("Hello")}})},
+				{num: 3, wire: pbWireBytes, bytes: agTestTextBlockItem("  \n ", "Quote")},
+				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" world")}})},
+			})}),
+			want: ParsedMessage{
+				Role:         RoleUser,
+				Content:      "Hello world",
+				DialogueText: new("Hello world"),
+			},
+		},
+		{
 			name:    "body this decoder does not read has nothing to show",
 			kind:    8,
 			payload: agTestStep(8, 1779000000, nil, pbField{num: 41, wire: pbWireBytes, bytes: []byte("x")}),
@@ -157,6 +292,30 @@ func agTestSlashItem(name string) []byte {
 	info := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(name)}})
 	slash := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: info}})
 	scope := encodePB([]pbField{{num: 27, wire: pbWireBytes, bytes: slash}})
+	return encodePB([]pbField{{num: 2, wire: pbWireBytes, bytes: scope}})
+}
+
+// agTestTextBlockItem is a TextOrScopeItem holding a TextBlock quote.
+func agTestTextBlockItem(content, label string) []byte {
+	tb := encodePB([]pbField{
+		{num: 1, wire: pbWireBytes, bytes: []byte(content)},
+		{num: 3, wire: pbWireBytes, bytes: []byte(label)},
+	})
+	scope := encodePB([]pbField{{num: 11, wire: pbWireBytes, bytes: tb}})
+	return encodePB([]pbField{{num: 2, wire: pbWireBytes, bytes: scope}})
+}
+
+// agTestPathScopeItem is a TextOrScopeItem holding a PathScopeItem (field 1=file, 2=directory).
+func agTestPathScopeItem(fieldNum int, absURI, wsURI, relPath string) []byte {
+	fields := []pbField{{num: 5, wire: pbWireBytes, bytes: []byte(absURI)}}
+	if relPath != "" {
+		entry := encodePB([]pbField{
+			{num: 1, wire: pbWireBytes, bytes: []byte(wsURI)},
+			{num: 2, wire: pbWireBytes, bytes: []byte(relPath)},
+		})
+		fields = append(fields, pbField{num: 6, wire: pbWireBytes, bytes: entry})
+	}
+	scope := encodePB([]pbField{{num: fieldNum, wire: pbWireBytes, bytes: encodePB(fields)}})
 	return encodePB([]pbField{{num: 2, wire: pbWireBytes, bytes: scope}})
 }
 

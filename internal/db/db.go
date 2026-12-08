@@ -765,9 +765,15 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // session titles.
 // Re-parse Codex, TraeX, Augure Code, and Open Interpreter sources in place;
 // source and session identities are unchanged.)
+// (211: backfill session_pr_links index from stored session metadata.)
+// (212: decode all CortexStepUserInput.items in Antigravity and Antigravity
+// CLI USER_INPUT steps so TextBlock quotes, PathScopeItem references, inline
+// slash commands, and multi-segment text are preserved while skipping
+// <runtime_info>. Re-parse Antigravity and Antigravity CLI sources in place;
+// source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 211
+	dataVersion                         = 212
 )
 
 const archiveOnlyVersionBase = 1 << 20

@@ -107,6 +107,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	209:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	210:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	211:                    {}, // The PR link index uses stored data; no source reparse.
+	212:                    {parser.AgentAntigravity, parser.AgentAntigravityCLI},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

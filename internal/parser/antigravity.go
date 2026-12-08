@@ -1338,11 +1338,23 @@ const (
 	agTextOrScopeItemTextField = 1
 	agTextOrScopeItemItemField = 2
 
-	// ContextScopeItem.slash_command -> SlashCommandScopeItem.info ->
-	// SlashCommandInfo.name.
+	// ContextScopeItem oneof fields (Antigravity CLI 1.5.23).
+	agContextScopeItemFileField         = 1
+	agContextScopeItemDirectoryField    = 2
+	agContextScopeItemTextBlockField    = 11
 	agContextScopeItemSlashCommandField = 27
-	agSlashCommandScopeItemInfoField    = 1
-	agSlashCommandInfoNameField         = 1
+
+	// PathScopeItem fields.
+	agPathScopeItemAbsoluteURIField       = 5
+	agPathScopeItemWorkspaceRelPathsField = 6
+	agPathScopeItemMapEntryRelPathField   = 2
+
+	// TextBlock fields.
+	agTextBlockContentField = 1
+
+	// SlashCommandScopeItem.info -> SlashCommandInfo.name.
+	agSlashCommandScopeItemInfoField = 1
+	agSlashCommandInfoNameField      = 1
 
 	agCheckpointSessionSummaryField       = 5
 	agCheckpointCapturedUserRequestsField = 30
@@ -1603,27 +1615,126 @@ func agProtoNestedString(msg agProtoField, number int) string {
 	return strings.ReplaceAll(s, "\x00", "\uFFFD")
 }
 
-// antigravityUserInputText prefixes the first text item with its slash commands.
-// Later items can contain harness metadata.
+// antigravityUserInputText reconstructs the user's prompt across all
+// TextOrScopeItem entries while omitting T3 Code's <runtime_info> wrapper.
 func antigravityUserInputText(fields []agProtoField) string {
 	input, ok := agProtoFind(fields, agStepUserInputField)
 	if !ok {
 		return ""
 	}
-	var prefix strings.Builder
+	var out string
+	afterBlockquote := false
+	appendInline := func(s string) {
+		if afterBlockquote {
+			out += "\n\n"
+			afterBlockquote = false
+		}
+		out += s
+	}
 	for _, item := range input.Nested {
 		if item.Number != agUserInputItemsField {
 			continue
 		}
 		if name := antigravitySlashCommandName(item); name != "" {
-			prefix.WriteString("/" + name)
+			appendInline("/" + name)
 			continue
 		}
-		if text := agProtoNestedString(item, agTextOrScopeItemTextField); strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(prefix.String() + text)
+		if path := antigravityScopePath(item); path != "" {
+			appendInline("@[" + path + "]")
+			continue
+		}
+		if quote := formatAntigravityMarkdownBlockquote(antigravityTextBlockContent(item)); quote != "" {
+			out = strings.TrimRight(out, " \t\r\n")
+			if out != "" {
+				out += "\n\n"
+			}
+			out += quote
+			afterBlockquote = true
+			continue
+		}
+		if text := agProtoNestedString(item, agTextOrScopeItemTextField); text != "" {
+			if isAntigravityRuntimeInfoText(text) {
+				continue
+			}
+			if afterBlockquote {
+				if strings.TrimSpace(text) == "" {
+					continue
+				}
+				out += "\n\n" + strings.TrimLeft(text, " \t\r\n")
+				afterBlockquote = false
+				continue
+			}
+			out += text
 		}
 	}
-	return ""
+	return strings.TrimSpace(out)
+}
+
+func isAntigravityRuntimeInfoText(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	return strings.HasPrefix(trimmed, "<runtime_info>") &&
+		strings.HasSuffix(trimmed, "</runtime_info>")
+}
+
+func antigravityTextBlockContent(item agProtoField) string {
+	scope, ok := agProtoFind(item.Nested, agTextOrScopeItemItemField)
+	if !ok {
+		return ""
+	}
+	tb, ok := agProtoFind(scope.Nested, agContextScopeItemTextBlockField)
+	if !ok {
+		return ""
+	}
+	return agProtoNestedString(tb, agTextBlockContentField)
+}
+
+func formatAntigravityMarkdownBlockquote(text string) string {
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	trimmed := strings.TrimSpace(normalized)
+	if trimmed == "" {
+		return ""
+	}
+	lines := strings.Split(trimmed, "\n")
+	for i, line := range lines {
+		if line == "" {
+			lines[i] = ">"
+		} else {
+			lines[i] = "> " + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func antigravityScopePath(item agProtoField) string {
+	scope, ok := agProtoFind(item.Nested, agTextOrScopeItemItemField)
+	if !ok {
+		return ""
+	}
+	var pathItem agProtoField
+	if f, ok := agProtoFind(scope.Nested, agContextScopeItemFileField); ok {
+		pathItem = f
+	} else if d, ok := agProtoFind(scope.Nested, agContextScopeItemDirectoryField); ok {
+		pathItem = d
+	} else {
+		return ""
+	}
+	for _, entry := range pathItem.Nested {
+		if entry.Number != agPathScopeItemWorkspaceRelPathsField {
+			continue
+		}
+		if rel := strings.TrimSpace(agProtoNestedString(entry, agPathScopeItemMapEntryRelPathField)); rel != "" {
+			return rel
+		}
+	}
+	uri := strings.TrimSpace(agProtoNestedString(pathItem, agPathScopeItemAbsoluteURIField))
+	if uri == "" {
+		return ""
+	}
+	if p := antigravityWorkspacePath(uri); p != "" {
+		return p
+	}
+	return uri
 }
 
 // antigravitySlashCommandName returns the slash command a TextOrScopeItem

@@ -5686,17 +5686,21 @@ schemas keep their existing ordering behavior.
   local conversations decoded against it, with the type and status matching
   the `step_type` and `status` columns. Field 1 is the `CortexStepType`, 4 the
   status, and 5 `CortexStepMetadata` (`created_at` 1, `tool_call` 4). The
-  `step` oneof holds the body: `user_input` 19 (`items` 3 → `text` 1,
-  `user_response` 2), `planner_response` 20 (`response` 1, `thinking` 3,
+  `step` oneof holds the body: `user_input` 19 (`items` 3 → `text` 1 or `item`
+  2, `user_response` 2), `planner_response` 20 (`response` 1, `thinking` 3,
   `tool_calls` 7 as `ChatToolCall` with `id` 1, `name` 2, `arguments_json` 3),
   `error_message` 24 (`error` 3 → `user_error_message` 1), `checkpoint` 30
   (`captured_user_requests` 30 → `text` 1, `session_summary` 5, a compaction
   summary), `system_message` 114 (`message` 1), and `generic` 140 (`result` 2
-  → `result` 1, the tool's output). A slash command in a prompt is an `items`
-  entry of its own (`item` 2 → `slash_command` 27 → `info` 1 → `name` 1) and
-  is written as `/name`. A step that ran a call repeats that call in
-  `metadata.tool_call`. None of the 35 error-message steps in these
-  conversations carries a tool call. Agentsview reads the fields by number.
+  → `result` 1, the tool's output). Embedded descriptors in the Antigravity
+  CLI 1.5.23 binary further detail `ContextScopeItem` (`item` 2): `file` 1 and
+  `directory` 2 as `PathScopeItem` (`absolute_uri` 5,
+  `workspace_uris_to_relative_paths` 6 → `value` 2), `text_block` 11 as
+  `TextBlock` (`content` 1, `file_line_range` 2, `label` 3), and `slash_command`
+  27 (`info` 1 → `name` 1), written as `/name`. A step that ran a call
+  repeats that call in `metadata.tool_call`. None of the 35 error-message steps
+  in these conversations carries a tool call. Agentsview reads the fields by
+  number.
 
 - **Cleared steps (rechecked 2026-12-02):** Antigravity clears old steps'
   content from the database (status `CLEARED`) while the brain transcript
@@ -5723,18 +5727,25 @@ schemas keep their existing ordering behavior.
   fallback. [agentsview#3135](https://github.com/kenn-io/agentsview/issues/3135)
   reports `USER_INPUT` field 19 → 3 → 1 as typed text and 19 → 3 → 2 → 27 →
   1 → 2 as the skill expansion; the schema names these `items[].text` and a
-  scope item, and the parser takes the first text item with any slash commands
-  before it. In the 133 local prompts with two text items, the second was
-  always T3 Code's `<runtime_info>` wrapper. The brain transcript needs no
-  protobuf decoding: it is line-delimited JSON with named fields, verified
-  2026-09-26 against transcripts two Antigravity builds wrote, and it is read
-  as untrusted structured input. Rechecked 2026-09-29 with synthetic
-  transcripts through the parser and SQLite sync: read failures preserve
-  archived messages, and database creation/removal keeps one conversation ID
-  and selects the surviving source. Copies with the same conversation UUID
-  across configured roots share that ID. An unreadable database still reports
-  an error instead of replacing archived content with a potentially incomplete
-  transcript.
+  scope item. Reverified 2026-12-09 against local Antigravity IDE/CLI
+  conversations and Antigravity CLI 1.5.23 descriptors: multi-item prompts
+  split text around `text_block` quotes (`@[Quote]`), `file`/`directory`
+  mentions, inline `/slash` commands, and pasted blocks, while T3 Code's
+  harness appends a `<runtime_info>` text item. The parser walks all `items`,
+  renders `text_block` quotes as Markdown blockquotes (`> ...`),
+  `file`/`directory` items as `@[path]` (preferring workspace-relative paths
+  over `absolute_uri`), `slash_command` items as `/name`, and multi-segment
+  text verbatim while skipping `<runtime_info>...</runtime_info>` items. Data
+  version 212 reparses `antigravity` and `antigravity-cli` sources in place.
+  The brain transcript needs no protobuf decoding: it is line-delimited JSON
+  with named fields, verified 2026-09-26 against transcripts two Antigravity
+  builds wrote, and it is read as untrusted structured input. Rechecked
+  2026-09-29 with synthetic transcripts through the parser and SQLite sync:
+  read failures preserve archived messages, and database creation/removal
+  keeps one conversation ID and selects the surviving source. Copies with the
+  same conversation UUID across configured roots share that ID. An unreadable
+  database still reports an error instead of replacing archived content with a
+  potentially incomplete transcript.
 
 - **Title evidence:**
   [antigravity-cli#1042](https://github.com/google-antigravity/antigravity-cli/issues/1042)

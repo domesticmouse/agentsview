@@ -3147,3 +3147,103 @@ func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
 	}
 	assert.Equal(t, 450, totalOutput)
 }
+
+func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
+	ctx := t.Context()
+	assert.ElementsMatch(t,
+		[]parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI},
+		db.ScopedDataVersionProviders(211, 212),
+	)
+
+	const (
+		agID    = "11112222-3333-4444-5555-666666666666"
+		codexID = "0198a111-0000-7000-8000-00000000a111"
+	)
+	ideRoot := t.TempDir()
+	cliRoot := t.TempDir()
+	codexRoot := t.TempDir()
+
+	for _, dst := range []struct {
+		corpusDir string
+		root      string
+	}{
+		{"antigravity", ideRoot},
+		{"antigravity-cli", cliRoot},
+	} {
+		src := filepath.Join("..", "parser", "testdata", "data-version-corpus", dst.corpusDir, "conversations", agID+".db")
+		data, err := os.ReadFile(src)
+		require.NoError(t, err)
+		dbtest.WriteTestFile(t, filepath.Join(dst.root, "conversations", agID+".db"), data)
+	}
+	dbtest.WriteTestFile(t, filepath.Join(codexRoot, "rollout-2026-12-01T10-00-00-"+codexID+".jsonl"), []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(codexID, "/work/project", "codex_cli_rs", "2026-12-01T15:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "Unaffected codex prompt.", "2026-12-01T15:00:01Z"),
+		testjsonl.CodexMsgJSON("assistant", "Reply.", "2026-12-01T15:00:02Z"),
+	)))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine: "local",
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentAntigravity:    {ideRoot},
+			parser.AgentAntigravityCLI: {cliRoot},
+			parser.AgentCodex:          {codexRoot},
+		},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	ideSessionID := "antigravity:" + agID
+	cliSessionID := "antigravity-cli:" + agID
+	codexSessionID := "codex:" + codexID
+
+	// Simulate the pre-212 archive state where quoted USER_INPUT items truncated
+	// before the TextBlock quote.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE messages SET content = 'Here is a quote:', dialogue_text = 'Here is a quote:' WHERE session_id IN (?, ?) AND ordinal = 0`,
+			ideSessionID, cliSessionID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 211`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 211`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(212))
+	reopened, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, codexSessionID))
+	assert.Equal(t, 211, reopened.GetSessionDataVersion(ctx, ideSessionID))
+	assert.Equal(t, 211, reopened.GetSessionDataVersion(ctx, cliSessionID))
+
+	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(reopenedEngine.Close)
+	stats := reopenedEngine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+
+	fresh := dbtest.OpenTestDB(t)
+	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	require.Equal(t, 3, freshEngine.SyncAll(ctx, nil).Synced)
+	freshEngine.Close()
+
+	for _, id := range []string{ideSessionID, cliSessionID, codexSessionID} {
+		assertParsedSessionEqual(t, reopened, fresh, id)
+	}
+	for _, id := range []string{ideSessionID, cliSessionID} {
+		msgs, err := reopened.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.NotEmpty(t, msgs)
+		assert.Equal(t, "Here is a quote:\n\n> Working tree is clean.", msgs[0].Content)
+	}
+}
