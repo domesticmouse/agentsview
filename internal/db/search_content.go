@@ -36,6 +36,7 @@ type contentScanBudgetKey struct{}
 type contentScanBudget struct {
 	mu       sync.Mutex
 	deadline time.Time
+	wait     time.Duration
 }
 
 // WithContentScanBudget shares the first keyword deadline across searches.
@@ -44,6 +45,17 @@ func WithContentScanBudget(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, contentScanBudgetKey{}, &contentScanBudget{})
+}
+
+// ContentScanWait reports time spent waiting for reader slots.
+func ContentScanWait(ctx context.Context) time.Duration {
+	budget, _ := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget)
+	if budget == nil {
+		return 0
+	}
+	budget.mu.Lock()
+	defer budget.mu.Unlock()
+	return budget.wait
 }
 
 // ContentScanDeadline reports the keyword deadline once a scan has started.
@@ -898,7 +910,7 @@ func (db *DB) regexSearchRows(
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
-	err := walkContentSessions(ctx, tx, f, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(candidates.sessions, func(scope string, scopeArgs []any) (bool, error) {
 		rows, err := regexCandidateRows(ctx, tx, f, literals, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
@@ -1653,7 +1665,11 @@ func SelectSurvivingVectorHits(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 	allowedSessions func(context.Context, ContentSearchFilter, []string) (map[string]bool, error),
 ) ([]VectorHit, error) {
-	search, ceiling, err := searcher.PrepareSemanticSearch(ctx, f.Pattern)
+	prepare := searcher.PrepareSemanticSearch
+	if projectSearcher, ok := searcher.(ProjectConceptSearcher); ok && f.Candidates != nil && f.Project != "" {
+		prepare = projectSearcher.PrepareProjectConceptSearch
+	}
+	search, ceiling, err := prepare(ctx, f.Pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -2167,16 +2183,13 @@ func (db *DB) hybridWordHits(
 		sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
 		where: "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role"),
 	}
-	// Keep the fragment unredacted until enrichment locates it in the full
-	// message. The final snippet is redacted against that full message.
-	f.RevealSecrets = true
 	matches, err := selectContentWordPage(ctx, snapshot.tx, f, q, filter, 0, limit)
 	if err != nil {
 		return nil, err
 	}
 	hits := make([]hybridDisplay, len(matches))
 	for i, m := range matches {
-		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, snippet: m.Snippet, matchedWords: m.MatchedWords}
+		hits[i] = hybridDisplay{sessionID: m.SessionID, ordinal: m.Ordinal, matchedWords: m.MatchedWords}
 	}
 	return hits, nil
 }
@@ -2323,6 +2336,10 @@ func (db *DB) enrichHybridMatches(
 		return ContentSearchPage{}, err
 	}
 
+	q, _ := contentWordsQuery(f.Pattern)
+	targets := wordSnippetTargets(q)
+	previewFilter := f
+	previewFilter.RevealSecrets = true
 	out := make([]ContentMatch, 0, len(merged))
 	for i, m := range merged {
 		d := displays[i]
@@ -2333,6 +2350,17 @@ func (db *DB) enrichHybridMatches(
 		content := info.content
 		if _, fromFTS := ftsDisplay[m.Unit.Key]; fromFTS {
 			content = info.dialogueContent
+			if d.matchedWords > 0 {
+				var fragmentErr error
+				d.snippet = wordPreview(previewFilter, content, targets, func() string {
+					fragment, err := db.hybridWordFragment(ctx, d.sessionID, d.ordinal, q.snippetTerm())
+					fragmentErr = err
+					return fragment
+				})
+				if fragmentErr != nil {
+					return ContentSearchPage{}, fragmentErr
+				}
+			}
 		}
 		score := m.Score
 		out = append(out, ContentMatch{
@@ -2358,6 +2386,23 @@ func (db *DB) enrichHybridMatches(
 		})
 	}
 	return ContentSearchPage{Matches: out}, nil
+}
+
+// hybridWordFragment returns the FTS snippet, empty when no row matches, and other read errors.
+func (db *DB) hybridWordFragment(
+	ctx context.Context, sessionID string, ordinal int, term string,
+) (string, error) {
+	var fragment string
+	err := db.getReader().QueryRowContext(ctx, `SELECT snippet(messages_fts, 0, '', '', '...', 32)
+		FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+		WHERE m.session_id = ? AND m.ordinal = ? AND messages_fts.content MATCH ?`, sessionID, ordinal, term).Scan(&fragment)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return fragment, nil
 }
 
 // UniqueSessionIDs returns the distinct session IDs referenced by hits.

@@ -3060,6 +3060,67 @@ func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
 	assert.Equal(t, 1, count)
 }
 
+// An archive written before the retry tables existed gains them on open, at
+// the same data version and without a resync.
+func TestCodexRetryTablesAddedInPlace(t *testing.T) {
+	ctx := t.Context()
+	const (
+		thread    = "00000000-0000-4000-8000-000000000001"
+		sessionID = "codex:" + thread
+		body      = "archived transcript without a source"
+	)
+	archive := dbtest.OpenTestDB(t)
+	require.NoError(t, archive.UpsertSession(ctx, db.Session{ID: sessionID, Agent: "codex", Machine: "local", MessageCount: 1}))
+	require.NoError(t, archive.InsertMessages(ctx, []db.Message{{SessionID: sessionID, Role: "user", Content: body}}))
+	var version int
+	require.NoError(t, archive.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&version))
+	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP TABLE codex_retry_events; DROP TABLE codex_retry_cursors`)
+		return err
+	}))
+	path := archive.Path()
+	require.NoError(t, archive.Close())
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+	needsResync, fullRebuild, schemaRepair, err := db.ArchiveResyncState(ctx, path)
+	require.NoError(t, err)
+	assert.False(t, needsResync)
+	assert.False(t, fullRebuild)
+	assert.False(t, schemaRepair)
+
+	upgraded, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after))
+	assert.False(t, upgraded.NeedsResync())
+	pending, err := upgraded.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.False(t, pending)
+	var reopenedVersion int
+	require.NoError(t, upgraded.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&reopenedVersion))
+	assert.Equal(t, version, reopenedVersion)
+	messages, err := upgraded.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, body, messages[0].Content)
+
+	at := time.Date(2026, 2, 1, 0, 0, 0, 257, time.UTC)
+	cursor := parser.CodexRetryLogCursor{ID: 7, Seconds: at.Unix(), Nanos: 257}
+	_, err = upgraded.SaveCodexRetryPage(ctx, "fixture", "", []parser.CodexRetryLogEvent{{
+		Key: "retry-1", ThreadID: thread, OccurredAt: at, Retries: 1, MaxRetries: 5, Reason: "Model is at capacity.",
+	}}, &cursor, nil)
+	require.NoError(t, err)
+	storedCursor, err := upgraded.CodexRetryCursor(ctx, "fixture")
+	require.NoError(t, err)
+	assert.Equal(t, cursor, storedCursor)
+	events, err := upgraded.ListCodexRetryEvents(ctx, db.CodexRetryFilter{SessionID: sessionID})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, "Model is at capacity.", events[0].Reason)
+}
+
 func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
 	ctx := t.Context()
 	assert.ElementsMatch(t,
@@ -3152,7 +3213,7 @@ func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
 	ctx := t.Context()
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI},
-		db.ScopedDataVersionProviders(214, 215),
+		db.ScopedDataVersionProviders(217, 218),
 	)
 
 	const (
@@ -3199,7 +3260,7 @@ func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
 	cliSessionID := "antigravity-cli:" + agID
 	codexSessionID := "codex:" + codexID
 
-	// Simulate the pre-215 archive state where quoted USER_INPUT items truncated
+	// Simulate the pre-218 archive state where quoted USER_INPUT items truncated
 	// before the TextBlock quote.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
@@ -3208,22 +3269,22 @@ func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
 		); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 214`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 217`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 214`)
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 217`)
 		return err
 	}))
 	dbPath := database.Path()
 	require.NoError(t, database.Close())
 
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(215))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(218))
 	reopened, err := db.OpenIsolated(ctx, dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, codexSessionID))
-	assert.Equal(t, 214, reopened.GetSessionDataVersion(ctx, ideSessionID))
-	assert.Equal(t, 214, reopened.GetSessionDataVersion(ctx, cliSessionID))
+	assert.Equal(t, 217, reopened.GetSessionDataVersion(ctx, ideSessionID))
+	assert.Equal(t, 217, reopened.GetSessionDataVersion(ctx, cliSessionID))
 
 	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
 	t.Cleanup(reopenedEngine.Close)

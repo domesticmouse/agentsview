@@ -555,7 +555,9 @@ sessions and read-only remote serving cannot launch local programs.
 
 Pass `opener_id` with an ID from `GET /api/v1/openers` to launch a specific
 installed terminal or opener, such as `claude-desktop`. Omit `opener_id` to
-use the default terminal configured in [Settings](/docs/usage/#settings). On
+use the default terminal configured in [Settings](/docs/usage/#settings); on
+Windows, Auto opens a PowerShell window in the session folder, including for
+message-point forks. On
 macOS, `opener_id: "rex"` focuses an existing
 [Rex](https://www.superlogical.com/rex) pane running the session when Rex has a
 resume record for it, or starts the resume command in a new Rex tab;
@@ -1536,11 +1538,12 @@ subject to the ordinary 30-second operation timeout.
 | `agent`      | Filter by agent                                            |
 | `machine`    | Exact ID, alias, ID/alias list, or unique whole display label; unknown or ambiguous values return HTTP 400 |
 | `automation` | `all`, `interactive`, or `automated`; default `all`        |
+| `all_sessions` | Return every session without `report_id` or `sessions_next_cursor` when `true`; default `false` |
 
 Project, branch, agent, and machine filters are capped at 1,024 UTF-8 bytes
-each and 3,072 bytes combined. The server also validates the fully encoded
-signed report ID before aggregation so JSON escaping cannot overflow the
-session-page URL token.
+each and 3,072 bytes combined. For paged reports, the server also validates
+the fully encoded signed report ID before aggregation so JSON escaping cannot
+overflow the session-page URL token.
 
 Response excerpt:
 

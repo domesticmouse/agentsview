@@ -776,14 +776,24 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (214: mark the Antigravity CLI no-tool-call runner nudge as a system row so
 // it no longer counts as a user turn. Re-parse Antigravity CLI sources in
 // place; source and session identities are unchanged.)
-// (215: decode all CortexStepUserInput.items in Antigravity and Antigravity
+// (215: keep the cost OpenCode v2 assistant rows record and the usage of
+// completed v2 compactions. Re-parse OpenCode-family sources in place; source
+// and session identities are unchanged.)
+// (216: decode URI escapes in VS Code workspace folder names so a folder
+// like "My Project" no longer shows as "My%20Project". Re-parse VS Code
+// Copilot, Positron, Windsurf, and Trae sources in place; source and session
+// identities are unchanged.)
+// (217: populate thinking_text on OpenCode v1 and v2 reasoning parts while
+// keeping inline [Thinking] markers unchanged. Re-parse OpenCode-family
+// sources in place; source and session identities are unchanged.)
+// (218: decode all CortexStepUserInput.items in Antigravity and Antigravity
 // CLI USER_INPUT steps so TextBlock quotes, PathScopeItem references, inline
 // slash commands, and multi-segment text are preserved while skipping
 // <runtime_info>. Re-parse Antigravity and Antigravity CLI sources in place;
 // source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 215
+	dataVersion                         = 218
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1620,16 +1630,21 @@ func (lane *readerLane) acquire(ctx context.Context, size int, recordWait bool) 
 	if release, ok := lane.tryAcquire(size); ok {
 		return release, nil
 	}
-	if recordWait {
-		started := time.Now()
-		defer func() {
-			waited := time.Since(started)
+	started := time.Now()
+	defer func() {
+		waited := time.Since(started)
+		if budget, ok := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget); ok && budget != nil {
+			budget.mu.Lock()
+			budget.wait += waited
+			budget.mu.Unlock()
+		}
+		if recordWait {
 			lane.waitMu.Lock()
 			lane.waitCount++
 			lane.waitDuration += waited
 			lane.waitMu.Unlock()
-		}()
-	}
+		}
+	}()
 	select {
 	case lane.slots <- struct{}{}:
 		return func() { <-lane.slots }, nil
@@ -1652,6 +1667,11 @@ func (db *DB) acquireFTSLane(ctx context.Context) (func(), error) {
 
 func (db *DB) acquireContentScanLane(ctx context.Context) (func(), error) {
 	return db.contentScans.acquire(ctx, contentScanSlots, true)
+}
+
+// TryHoldContentScanSlotForTest holds a content scan slot until released.
+func (db *DB) TryHoldContentScanSlotForTest() (func(), bool) {
+	return db.contentScans.tryAcquire(contentScanSlots)
 }
 
 // Open creates or opens a SQLite database at the given path.
@@ -2286,6 +2306,14 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence
     ON session_project_identity_snapshots(
         machine, root_path, git_remote, observed_at DESC, session_id
     );
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
+    ON session_project_identity_snapshots(
+        machine, root_path, observed_at DESC
+    ) WHERE root_path != '';
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
+    ON session_project_identity_snapshots(
+        machine, repository_path, observed_at DESC
+    ) WHERE repository_path != '';
 
 CREATE TABLE IF NOT EXISTS background_migrations (
     name            TEXT PRIMARY KEY,
@@ -4224,6 +4252,14 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			ON session_project_identity_snapshots(
 				machine, root_path, git_remote, observed_at DESC, session_id
 			);
+		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
+			ON session_project_identity_snapshots(
+				machine, root_path, observed_at DESC
+			) WHERE root_path != '';
+		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
+			ON session_project_identity_snapshots(
+				machine, repository_path, observed_at DESC
+			) WHERE repository_path != '';
 	`); err != nil {
 		return fmt.Errorf(
 			"creating project identity metadata: %w", err,

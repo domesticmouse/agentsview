@@ -110,7 +110,10 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	212:                    {parser.AgentAntigravityCLI},
 	213:                    {parser.AgentCodex, parser.AgentAntigravityCLI}, // Observe touched repositories for Antigravity CLI and Codex code-mode calls.
 	214:                    {parser.AgentAntigravityCLI},
-	215:                    {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	215:                    {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
+	216:                    {parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf, parser.AgentTrae},
+	217:                    {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
+	218:                    {parser.AgentAntigravity, parser.AgentAntigravityCLI},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

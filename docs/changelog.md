@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-08
+last_edited: 2026-12-09
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -19,6 +19,10 @@ The latest release is
 
 **New features**
 
+- The watcher log now reports why discovery was needed, including
+  backend event loss, fallback startup, native recovery and capacity limits.
+  The causes stay visible when no pending overflow occurred and across
+  callback retries.
 - Freebuff Desktop sessions now sync under their own `freebuff-desktop` agent
   with transcripts, thinking, tool activity, and per-turn token counts. Set
   `FREEBUFF_DESKTOP_DIR` or `agents.freebuff-desktop.dirs` if the app stores
@@ -105,6 +109,13 @@ The latest release is
 
 **Improvements**
 
+- Turn off scheduled full embedding rebuilds with `backstop_interval = "off"` in
+  `[vector.embed]`, or scheduled full Recall scans in `[recall.extract]`.
+  Before, only a negative duration such as `"-1h"` turned them off, and `"0s"`
+  was an error; `"0s"` now also means off, matching a remote host's `interval`.
+  In `[vector.embed]`, `run_after_sync = false` alone leaves the periodic full
+  rebuild on. See [Semantic Search](/docs/semantic-search/) and
+  [Recall](/docs/recall/).
 - Activity and the session page group model names through `[model_aliases]`
   like Usage does. Activity's session table and model breakdown, and a
   session's header badge, off-model message chip, inline subagent badges, and
@@ -140,6 +151,17 @@ The latest release is
 
 **Bug fixes**
 
+- VS Code Copilot, Positron, Windsurf, and Trae sessions from a folder like
+  `My Project` or `Café` now show under that name instead of `My%20Project`.
+  Sessions already imported update on upgrade while their files are on disk.
+- `agentsview agent setup` registers its SessionStart hook with an absolute
+  path to `agentsview`, the `PATH` link to it when `PATH` finds this binary. The
+  hook now starts when an agent runs with a shorter `PATH` than setup did, such
+  as Claude Code launched from the Dock.
+- PostgreSQL semantic search no longer matches outdated embeddings to changed
+  document text when machines use different embedding configurations. See
+  [shared generations](/docs/semantic-search/#shared-generations-across-machines)
+  for recovery and repair instructions.
 - Claude.ai chats now show the tools Claude ran and their output, including
   failed runs. Cowork's agentic work now happens in ordinary Claude.ai chats,
   and those chats used to import as prose only. Chats already in the archive
@@ -297,6 +319,14 @@ The latest release is
 - Dark-mode transcript cards sit on `--bg-surface` with recessed code blocks for
   clearer separation, and the update notice directs users back to the source
   they used to install AgentsView.
+
+- Syncs that run for 30 seconds or longer now report in `debug.log` whether
+  they are waiting for the engine lock or processing sources, with a heartbeat
+  every 30 seconds and a final record with lock-wait and running times. Quicker
+  syncs write nothing. Waiting syncs name whatever holds the engine lock,
+  including maintenance work. Recovery source counts accumulate across processing
+  pages. The records contain aggregate counts without source paths or
+  transcript contents.
 
 **Bug fixes**
 

@@ -857,7 +857,7 @@ export/import replication.
       (`[db.go:WithArchiveSwap]`).
     - Read-only opens (`OpenReadOnly`) never run migrations and return
       `*SchemaUpgradeRequiredError` if tables/columns/indexes are missing; DBs
-      with `user_version > dataVersion` (`215`) fail with
+      with `user_version > dataVersion` (`218`) fail with
       `*DataVersionTooNewError` (`[db.go:OpenReadOnly]`,
       `[db.go:probeDatabaseConn]`, `[db.go:dataVersion]`).
     - `ScopedDataVersionProviders(from, to)` returns `nil` (full rebuild) if any

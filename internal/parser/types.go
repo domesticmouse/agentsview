@@ -110,6 +110,14 @@ const AgentCodexCloud AgentType = "codex-cloud"
 
 const AgentFreebuffDesktop AgentType = "freebuff-desktop"
 
+// HasConversationContext reports whether consecutive assistant context-token
+// measurements belong to one growing conversation transcript. Direct API
+// sessions log independent stateless calls in one stream, so prompt-size drops
+// between calls do not indicate context compaction.
+func (a AgentType) HasConversationContext() bool {
+	return a != AgentDirectAPI
+}
+
 // AgentDef describes a supported coding agent's filesystem
 // layout, configuration keys, and session ID conventions.
 type AgentDef struct {
@@ -1871,6 +1879,11 @@ type ParsedMessage struct {
 	Ordinal       int
 	Role          RoleType
 	Content       string
+	// PriorContent is the text an earlier version of this parser stored for
+	// the message, set only when it differs from Content. A re-import may
+	// then update an archived row in place instead of refusing it as changed
+	// history. It is never stored.
+	PriorContent  string `json:"-"`
 	DialogueText  *string
 	ThinkingText  string // concatenated text of all thinking blocks; "" if none
 	Timestamp     time.Time
@@ -2269,6 +2282,9 @@ type ParseResult struct {
 	Session     ParsedSession
 	Messages    []ParsedMessage
 	UsageEvents []ParsedUsageEvent
+	// ChatGPTOmittedReplies retain original ordinals so re-import can align
+	// with empty replies that earlier parsers stored.
+	ChatGPTOmittedReplies []ParsedMessage `json:"-"`
 	// Checkpoint is opaque provider continuation state (a parser
 	// checkpoint) that the sync engine persists after this result's
 	// session rows commit, so later appends can resume without rescanning
