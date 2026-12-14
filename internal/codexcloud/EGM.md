@@ -96,20 +96,27 @@ schemas.
       `func (m *Monitor) CloseAll()` `[monitor.go:Monitor]`,
       `[monitor.go:Monitor.Join]`, `[discovery.go:Monitor.Discover]`,
       `[monitor.go:Monitor.Joined]`, `[monitor.go:Monitor.CloseAll]`
-    - `type Gates struct`, `type GateSource func() Gates`,
-      `func NewGateSource(...) GateSource`, `const SourceRowKey = "codex-cloud"`
-      `[gates.go:Gates]`, `[gates.go:GateSource]`, `[gates.go:NewGateSource]`,
+    - `type Gates struct` (`Configured`, `Fetching`),
+      `type GateSource func() Gates`, `func NewGateSource(...) GateSource`,
+      `const SourceRowKey = "codex-cloud"` `[gates.go:Gates]`,
+      `[gates.go:Gates.Configured]`, `[gates.go:Gates.Fetching]`,
+      `[gates.go:GateSource]`, `[gates.go:NewGateSource]`,
       `[gates.go:SourceRowKey]`
     - `type Waits struct`, `func NewWaits(now func() time.Time) *Waits`
       (`RecordAccount`, `AccountReady`, `ResetAccount`, `RecordHome`,
       `HomeReady`, `HomeWait`, `RecordUsageHome`, `UsageHomeReady`)
       `[waits.go:Waits]`, `[waits.go:NewWaits]`
     - `type State string` (`StateOffDisabledAgents`..`StateError`),
-      `type HomeStatus struct`, `type StatusBoard struct`,
+      `type HomeStatus struct`, `type StatusBoard struct` (`SetLive`,
+      `SetPlanUsage`, `Set`, `Row`, `Snapshot`, `Delete`, `Keep`),
       `func NewStatusBoard() *StatusBoard`,
       `func Message(f Failure, retryAt time.Time) string`,
       `func StatusLines(row HomeStatus) []string` `[status.go:State]`,
       `[status.go:HomeStatus]`, `[status.go:StatusBoard]`,
+      `[status.go:StatusBoard.SetLive]`, `[status.go:StatusBoard.SetPlanUsage]`,
+      `[status.go:StatusBoard.Set]`, `[status.go:StatusBoard.Row]`,
+      `[status.go:StatusBoard.Snapshot]`, `[status.go:StatusBoard.Delete]`,
+      `[status.go:StatusBoard.Keep]`, `[status.go:NewStatusBoard]`,
       `[status.go:Message]`, `[status.go:StatusLines]`
     - `type UsageGroup struct`, `type UsageResponse struct`,
       `func QueryUsage(ctx context.Context, hc *http.Client, endpoint *url.URL, login Login, version string, groups []UsageGroup) (UsageResponse, error)`

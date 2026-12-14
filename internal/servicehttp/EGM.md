@@ -60,13 +60,18 @@ parameter validation, SSE stream decoding, and HTTP-to-domain error translation.
   when sending `X-Launcher-Started-At`); tool search filters require
   `service.ToolSearchFilterAPIVersion`; `UsageSummary` gates
   `req.BranchBreakdowns != nil && *req.BranchBreakdowns` on
-  `service.UsageBranchBreakdownsAPIVersion`; subagent usage requires version
-  `6`; recall time bounds require `service.RecallTimeBoundsAPIVersion`; commit
-  origin filtering requires `service.CommitOriginAPIVersion`
-  `[http.go:CheckCompactionSummaries]`, `[http.go:FindSessionIDsByRawSuffix]`,
-  `[http.go:List]`, `[http.go:UsageSummary]`, `[http.go:SessionUsage]`,
-  `[http.go:ListRecallEntries]`, `[http.go:CommitSessions]`,
-  `[annotations.go:UpdateSessionLabels]`, `[annotations.go:SetSessionParent]`.
+  `service.UsageBranchBreakdownsAPIVersion`; recall time bounds require
+  `service.RecallTimeBoundsAPIVersion`; commit origin filtering requires
+  `service.CommitOriginAPIVersion` `[http.go:CheckCompactionSummaries]`,
+  `[http.go:FindSessionIDsByRawSuffix]`, `[http.go:List]`,
+  `[http.go:UsageSummary]`, `[http.go:ListRecallEntries]`,
+  `[http.go:CommitSessions]`, `[annotations.go:UpdateSessionLabels]`,
+  `[annotations.go:SetSessionParent]`. Separately, `[http.go:SessionUsage]`
+  does not call `requireAPIVersion`; instead it checks
+  `!req.OwnOnly && b.apiVersion > 0 && b.apiVersion < subagentUsageAPIVersion`
+  directly (returning a plain `fmt.Errorf` when an older version was probed,
+  and skipping the check when `b.apiVersion == 0`, e.g. under
+  `NewHTTPBackend`).
 - Write and non-read-only operations (`Sync`, `ImportRecallEntries`,
   `ScanSecrets`, `UpdateSessionLabels`, `SetSessionParent`,
   `AppendDiagnostic`) reject locally with `db.ErrReadOnly` when `b.readOnly`

@@ -52,13 +52,13 @@ parse-drift auditing (`ParseDiff`).
   (`[engine_codex_sources.go:Engine.expandCodexProviderDuplicates]`),
   `dedupeDiscoveredFilesPreferNewestCodex`
   (`[engine_codex_sources.go:dedupeDiscoveredFilesPreferNewestCodex]`),
-  `effectiveStat` (`[engine_effective_stat.go:roocodeEffectiveStat]`,
+  `[engine_effective_stat.go:roocodeEffectiveStat]`,
   `[engine_effective_stat.go:clineEffectiveStat]`,
   `[engine_effective_stat.go:kiloLegacyEffectiveStat]`,
   `[engine_effective_stat.go:copilotEffectiveMtime]`,
   `[engine_effective_stat.go:reasonixEffectiveInfo]`,
   `[engine_effective_stat.go:vibeEffectiveInfo]`,
-  `[engine_effective_stat.go:commandCodeEffectiveInfo]`),
+  `[engine_effective_stat.go:commandCodeEffectiveInfo]`,
   `isOpenCodeFormatStorageAgent`
   (`[engine_opencode_format.go:isOpenCodeFormatStorageAgent]`),
   `applyRemoteRewrites`
@@ -201,7 +201,8 @@ parse-drift auditing (`ParseDiff`).
   (`[watch_backend_factory_other.go:newWatchBackend]`),
   `watchDepthShouldDropEvent` (`[watch_depth.go:watchDepthShouldDropEvent]`),
   `RecursiveWatchResult` (`[watcher.go:RecursiveWatchResult]`),
-  `WatchItemType` (`[watcher.go:WatchItemType]`), `WatchRename`
+  `WatchItemType` (`[watcher.go:WatchItemType]`, `[watcher.go:ItemIsUnknown]`,
+  `[watcher.go:ItemIsFile]`, `[watcher.go:ItemIsDir]`), `WatchRename`
   (`[watcher.go:WatchRename]`), `WatchSyncReasons`
   (`[watch_sync_reasons.go:WatchSyncReasons]`), `(WatchSyncReasons).String`
   (`[watch_sync_reasons.go:WatchSyncReasons.String]`), `WatchBatch`
@@ -373,18 +374,29 @@ parse-drift auditing (`ParseDiff`).
   `[progress.go:SyncStats.SetDeferredRetryBatch]`,
   `[progress.go:SyncStats.FileRetryBatch]`,
   `[progress.go:SyncStats.SetFileRetryBatch]`,
+  `[progress.go:SyncStats.RecordSkip]`,
+  `[progress.go:SyncStats.RecordSynced]`,
+  `[progress.go:SyncStats.RecordCwdUpdated]`,
+  `[progress.go:SyncStats.RecordLinksUpdated]`,
+  `[progress.go:SyncStats.RecordFailed]`,
   `[rebuild_contributor.go:SyncStats.Merge]`), `AnomalyStats`
-  (`[progress.go:AnomalyStats]`), `SanitizeStats`
-  (`[progress.go:SanitizeStats]`), `PhaseStats` (`[profile.go:PhaseStats]`,
-  `[profile.go:PhaseStats.Reset]`, `[profile.go:PhaseStats.Log]`),
-  `(*Engine).LastSync` (`[engine.go:Engine.LastSync]`),
-  `(*Engine).LastSyncStats` (`[engine.go:Engine.LastSyncStats]`),
-  `(*Engine).LastSyncStartedAt` (`[engine.go:Engine.LastSyncStartedAt]`),
-  `(*Engine).LastSyncFinishedAt` (`[engine.go:Engine.LastSyncFinishedAt]`),
-  `(*Engine).CurrentProgress` (`[engine.go:Engine.CurrentProgress]`),
-  `(*Engine).UpdateProgress` (`[engine.go:Engine.UpdateProgress]`),
-  `(*Engine).FinishProgress` (`[engine.go:Engine.FinishProgress]`),
-  `(*Engine).PhaseStats` (`[engine.go:Engine.PhaseStats]`), `ParseDiffOptions`
+  (`[progress.go:AnomalyStats]`, `[progress.go:AnomalyStats.IsZero]`,
+  `[progress.go:AnomalyStats.RecordUnsupportedSourceLayouts]`,
+  `[progress.go:AnomalyStats.RecordMalformedLines]`,
+  `[progress.go:AnomalyStats.RecordUnknownSchemaSessions]`,
+  `[progress.go:AnomalyStats.RecordGenMetadataWithoutUsage]`), `SanitizeStats`
+  (`[progress.go:SanitizeStats]`, `[progress.go:SanitizeStats.Total]`,
+  `[progress.go:SanitizeStats.IsZero]`), `PhaseStats`
+  (`[profile.go:PhaseStats]`, `[profile.go:PhaseStats.Reset]`,
+  `[profile.go:PhaseStats.Log]`), `(*Engine).LastSync`
+  (`[engine.go:Engine.LastSync]`), `(*Engine).LastSyncStats`
+  (`[engine.go:Engine.LastSyncStats]`), `(*Engine).LastSyncStartedAt`
+  (`[engine.go:Engine.LastSyncStartedAt]`), `(*Engine).LastSyncFinishedAt`
+  (`[engine.go:Engine.LastSyncFinishedAt]`), `(*Engine).CurrentProgress`
+  (`[engine.go:Engine.CurrentProgress]`), `(*Engine).UpdateProgress`
+  (`[engine.go:Engine.UpdateProgress]`), `(*Engine).FinishProgress`
+  (`[engine.go:Engine.FinishProgress]`), `(*Engine).PhaseStats`
+  (`[engine.go:Engine.PhaseStats]`), `ParseDiffOptions`
   (`[parsediff.go:ParseDiffOptions]`), `NewDiffEngine`
   (`[parsediff.go:NewDiffEngine]`), `(*Engine).ParseDiff`
   (`[parsediff.go:Engine.ParseDiff]`), `DiffClass`
@@ -556,8 +568,10 @@ parse-drift auditing (`ParseDiff`).
   `[claude_sources.go:Engine.missingClaudeSubagentSource]`). During discovery,
   `parser.SplitDiscoveryPermissionErrors` and `warnPermissionDeniedOnce`
   record warnings without incrementing `providerFailures` while poisoning
-  `SQLiteContainerPass`, withholding `finishVerifiedSourcePass`, and excluding
-  affected or unscoped physical scopes from `completedScopes`
+  `sqliteContainerPass` (`[opencode_container_gate.go:sqliteContainerPass]`,
+  `[opencode_container_gate.go:Engine.poisonSQLiteContainerPass]`),
+  withholding `finishVerifiedSourcePass`, and excluding affected or unscoped
+  physical scopes from `completedScopes`
   (`[engine_discovery.go:Engine.discoverProviderSources]`,
   `[engine.go:Engine.streamReconciliationCandidates]`,
   `[engine.go:Engine.warnPermissionDeniedOnce]`,

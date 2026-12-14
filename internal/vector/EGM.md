@@ -78,6 +78,8 @@ snapshot exports for replica push, and external embedding API encoding.
   generation staleness.
 - `[unit_documents.go:UnitDocuments]` `[unit_documents.go:VectorSpool]`
   `[unit_documents.go:NewVectorSpool]`
+  `[unit_documents.go:VectorSpool.Chunks]`
+  `[unit_documents.go:VectorSpool.Close]`
   `[unit_documents.go:DocumentExceedsChunkLimit]`
   `[unit_documents.go:FillUnitDocuments]` — Spools and encodes standalone
   `db.EmbeddableUnit` batches to temporary disk storage for replica push.
@@ -169,7 +171,8 @@ snapshot exports for replica push, and external embedding API encoding.
   `o.Progress` / `SearchReport.Endpoint`.
 - `[export.go:Index.BeginExport]` `[export.go:Export.Close]` Open and close
   `sqlitevec.Snapshot` read transactions on `ix.readStore`.
-- `[unit_documents.go:NewVectorSpool]` `[unit_documents.go:VectorSpool.Close]`
+- `[unit_documents.go:NewVectorSpool]` `[unit_documents.go:VectorSpool.Chunks]`
+  `[unit_documents.go:VectorSpool.Close]`
   `[unit_documents.go:unitFillStore.SaveVectors]` Create, seek/write/read
   gob-encoded chunks in, and remove `agentsview-vectors-*` temp files, and log
   oversized document rejections via `log.Printf`.

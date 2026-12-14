@@ -84,8 +84,9 @@ PostgreSQL push target) is eligible to file `[eligible.go:EligibleHost]`.
   with `ClosedReason == "done"` and `occurred.After(*is.ClosedAt)` after
   re-verifying the link, and uses idempotency key
   `"friction-recur-" + IssueUID + "-" + ClosedAt.UTC().Format(RFC3339Nano)`
-  `[recur.go:Filer.Reopen]`, `[recur.go:reopenIfRecurred]`. Callers sharing
-  `Filer.EvaluatedOccurrences` must serialize access `[filer.go:Filer]`.
+  `[recur.go:Filer.Reopen]`, `[recur.go:Filer.reopenIfRecurred]`. Callers
+  sharing `Filer.EvaluatedOccurrences` must serialize access
+  `[filer.go:Filer]`.
 
 ## Side Effects
 
@@ -97,7 +98,7 @@ PostgreSQL push target) is eligible to file `[eligible.go:EligibleHost]`.
   `[reconcile.go:Filer.recordFailure]`.
 - External Kata API calls (`f.Kata`): `Status`, `InstanceUID`, `ProjectUID`,
   `FindByMetadata`, `CreateIssue`, `GetIssue`, `Comment`, `Reopen`
-  `[filer.go:Filer.file]`, `[recur.go:reopenIfRecurred]`.
+  `[filer.go:Filer.file]`, `[recur.go:Filer.reopenIfRecurred]`.
 - In-memory state mutation: updates `f.EvaluatedOccurrences[p.Issue.IssueUID]`
   `[recur.go:Filer.reopenIfRecurred]`.
 - Logging & clock: logs per-issue reopen failures via `log.Printf` and reads

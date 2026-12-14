@@ -179,7 +179,7 @@ checks, and async coordination (`LatestRead`, `LiveQuery`, `LRUCache`).
 ## Invariants
 
 - **Sanitization & URL/CSV safety**: `[markdown.ts:renderMarkdown]`
-  (`markdown.ts:995`) trims trailing whitespace, passes HTML through
+  (`markdown.ts:989`) trims trailing whitespace, passes HTML through
   `showFileLinksAsText` (`[file-links.ts:replaceFileLinks]`) before
   `DOMPurify.sanitize` when `fileLinksAsText` is true, and sanitizes HTML via
   `DOMPurify.sanitize`; `[markdown.ts:cache]` (`6000`) keys a 4-slot tuple by

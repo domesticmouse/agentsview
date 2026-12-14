@@ -48,10 +48,10 @@ Subdirectories: None.
   `ParsedMessage.PriorContent`, `ParseResult.ChatGPTOmittedReplies`),
   role/relationship/fidelity/kind enums (`RoleUser`, `RoleAssistant`,
   `RoleSystem`, `RoleTool`, `SourceSubtypeToolResult`,
-  `SourceSubtypeAcceptedPlan`, `RelNone`, `RelContinuation`, `RelSubagent`,
-  `RelFork`, `TranscriptFidelityFull`, `TranscriptFidelitySummary`,
-  `SessionKindNonInteractive`, `SessionKindRoborev`,
-  `SessionKindMuseBackground`, `SubagentScopeUnknown`,
+  `SourceSubtypeAcceptedPlan`, `RelationshipType` (`RelNone`,
+  `RelContinuation`, `RelSubagent`, `RelFork`), `TranscriptFidelityFull`,
+  `TranscriptFidelitySummary`, `SessionKindNonInteractive`,
+  `SessionKindRoborev`, `SessionKindMuseBackground`, `SubagentScopeUnknown`,
   `SubagentScopeIncluded`, `SubagentScopeExcluded`), harness-delivery
   classifier (`[harness_message.go:SourceSubtypeHarnessMessage]`,
   `[harness_message.go:isHarnessMessage]`), tool structures (`ParsedToolCall`,
@@ -204,8 +204,10 @@ Subdirectories: None.
   `[discovery.go:IsValidQoderSessionID]` / `[discovery.go:IsDigits]` /
   `[discovery.go:IsRegularFile]` / `[discovery.go:IsPiSessionFile]` /
   `[discovery.go:IsAmpThreadFileName]` /
-  `[discovery.go:IsCursorTranscriptExt]`: Layout-specific discovery, ID
-  validation, and OpenCode-family/Claude/Codex/Gemini helpers.
+  `[discovery.go:IsCursorTranscriptExt]` /
+  `[discovery.go:ProjectJSONLSessionCandidates]` /
+  `[discovery.go:ClaudeSubagentTranscriptPaths]`: Layout-specific discovery,
+  ID validation, and OpenCode-family/Claude/Codex/Gemini helpers.
 - `[discovery_scope.go:DiscoveryScope]` /
   `[discovery_scope.go:IncompleteDiscoveryScopes]` /
   `[discovery_scope.go:SplitDiscoveryPermissionErrors]` /
@@ -299,17 +301,17 @@ Subdirectories: None.
   `antigravity_summaries.go`, `antigravity_titles.go`,
   `antigravity_version.go`): `AntigravityFileInfo`,
   `AntigravityCLIParseStatus`, `AntigravityCLIFileInfo`,
-  `ExpandAntigravityCLIRoot`, `HasAntigravityKey`, `FileURIPath`,
-  `AntigravityHashCoversSummary`, `AntigravityCLISummaryID`,
-  `InvalidateAntigravitySummaries`, `AntigravitySummaryDigests`,
-  `AntigravitySummariesDBName`, `AntigravityAnnotationsState`,
-  `AntigravityTitleState`, `StatAntigravityAnnotationsState`,
-  `AntigravityStoreTitles`, `AntigravityResolvedTitles`,
-  `AntigravityResolvedTitlesFor`, `AntigravitySessionRoot`,
-  `AntigravityCLISessionRoot`, `AntigravityCLITitleStoreOwner`,
-  `AntigravityAnnotationTitleStore`, `AntigravityAnnotationIsTitleOnly`,
-  `PreservesStoredSessionName`, `DecodeConfidenceHigh`, `DecodeConfidenceLow`,
-  `DecodeConfidence`.
+  `IsAntigravityCLIImplicitID`, `ExpandAntigravityCLIRoot`,
+  `HasAntigravityKey`, `FileURIPath`, `AntigravityHashCoversSummary`,
+  `AntigravityCLISummaryID`, `InvalidateAntigravitySummaries`,
+  `AntigravitySummaryDigests`, `AntigravitySummariesDBName`,
+  `AntigravityAnnotationsState`, `AntigravityTitleState`,
+  `StatAntigravityAnnotationsState`, `AntigravityStoreTitles`,
+  `AntigravityResolvedTitles`, `AntigravityResolvedTitlesFor`,
+  `AntigravitySessionRoot`, `AntigravityCLISessionRoot`,
+  `AntigravityCLITitleStoreOwner`, `AntigravityAnnotationTitleStore`,
+  `AntigravityAnnotationIsTitleOnly`, `PreservesStoredSessionName`,
+  `DecodeConfidenceHigh`, `DecodeConfidenceLow`, `DecodeConfidence`.
 - **Claude Code / OpenClaude / Cowork / Claude.ai** (`claude.go`,
   `claude_ai.go`, `claude_cost_state.go`, `claude_hook.go`,
   `claude_lineage.go`, `claude_provider.go`, `claude_s3.go`,
@@ -335,13 +337,14 @@ Subdirectories: None.
 - **ChatGPT / Gemini Apps / Grok Web** (`chatgpt.go`, `chatgpt_markup.go`,
   `chatgpt_markup_code.go`, `gemini_apps_takeout.go`, `gemini_apps_web.go`,
   `grok_web.go`, `import_only_provider.go`): `AssetResolver`,
-  `ChatGPTExportParser`, `ParseChatGPTConversation`, `cleanChatGPTMarkup`,
-  `chatGPTMarkdown`, `dropEmptyChatGPTReplies`, `GeminiAppsParseSummary`,
-  `GeminiAppsExportParser`, `GeminiAppsWebConversation`,
-  `ErrGeminiAppsWebFormat`, `ValidGeminiAppsChatID`, `GeminiAppsTime`,
-  `ParseGeminiAppsWebConversation`, `GeminiAppsWebPending`,
-  `GrokWebConversation`, `ErrGrokWebFormat`, `ValidGrokWebID`, `GrokWebTime`,
-  `ParseGrokWebConversation`, `GrokWebPending`.
+  `ImageUnavailable`, `ChatGPTExportParser`, `ParseChatGPTConversation`,
+  `cleanChatGPTMarkup`, `chatGPTMarkdown`, `dropEmptyChatGPTReplies`,
+  `GeminiAppsParseSummary`, `GeminiAppsExportParser`,
+  `GeminiAppsWebConversation`, `ErrGeminiAppsWebFormat`,
+  `ValidGeminiAppsChatID`, `GeminiAppsTime`, `ParseGeminiAppsWebConversation`,
+  `GeminiAppsWebPending`, `GrokWebConversation`, `ErrGrokWebFormat`,
+  `ValidGrokWebID`, `GrokWebTime`, `ParseGrokWebConversation`,
+  `GrokWebPending`.
 - **CodeBuddy / Codebuff / Freebuff / Freebuff Desktop** (`codebuddy.go`,
   `codebuddy_cbc.go`, `codebuddy_provider.go`, `codebuff.go`,
   `codebuff_decode.go`, `codebuff_provider.go`, `codebuff_resolve.go`,
