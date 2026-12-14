@@ -173,6 +173,13 @@ export/import replication.
       `[diagnostics.go:DB.DiagnosticEventsAfter]`,
       `[diagnostics.go:DB.DiagnosticSignalsForDate]`,
       `[diagnostics.go:DB.FrictionPendingDiagnosticDates]`,
+      `[codex_retry_events.go:CodexRetryFilter]`,
+      `[codex_retry_events.go:CodexRetryEvent]`,
+      `[codex_retry_events.go:CodexRetryGroup]`,
+      `[codex_retry_events.go:DB.CodexRetryCursor]`,
+      `[codex_retry_events.go:DB.SaveCodexRetryPage]`,
+      `[codex_retry_events.go:DB.ListCodexRetryEvents]`,
+      `[codex_retry_events.go:DB.SummarizeCodexRetryEvents]`,
       `[raw_archive.go:RawArchiveSource]`,
       `[raw_archive.go:RawArchiveSuppression]`,
       `[raw_archive.go:ErrRawArchiveDeletionConflict]`,
@@ -202,9 +209,18 @@ export/import replication.
       `[sessions.go:Session]`, `[sessions.go:SessionCursor]`,
       `[sessions.go:SessionCursorKey]`, `[sessions.go:SessionFilter]`,
       `[sessions.go:SessionPage]`, `[sessions.go:SidebarSessionIndex]`,
-      `[sessions.go:DB.ListSessions]`, `[sessions.go:DB.HasVisibleSession]`,
+      `[db.go:DB.SetCursorSecret]`, `[sessions.go:DB.EncodeCursor]`,
+      `[sessions.go:DB.DecodeCursor]`, `[sessions.go:DB.ListSessions]`,
+      `[sessions.go:DB.HasVisibleSession]`,
       `[sessions.go:DB.GetSidebarSessionIndex]`, `[sessions.go:DB.GetSession]`,
-      `[sessions.go:DB.GetSessionFull]`, `[sessions.go:DB.UpsertSession]`,
+      `[sessions.go:DB.GetSessionFull]`,
+      `[sessions.go:DB.FindSessionIDsByPartial]`,
+      `[sessions.go:DB.FindSessionIDsByRawSuffix]`,
+      `[sessions.go:DB.GetSessionVersion]`,
+      `[sessions.go:DB.GetSessionTreeMarker]`, `[sessions.go:DB.GetProjects]`,
+      `[sessions.go:DB.GetActiveProjectLabels]`, `[sessions.go:DB.GetAgents]`,
+      `[sessions.go:DB.GetMachines]`, `[sessions.go:DB.GetBranches]`,
+      `[sessions.go:DB.SearchBranchNames]`, `[sessions.go:DB.UpsertSession]`,
       `[sessions.go:DB.UpsertSessionPendingContent]`,
       `[sessions.go:DB.ClearSessionSourceMissing]`,
       `[sessions.go:DB.GetChildSessions]`,
@@ -218,7 +234,8 @@ export/import replication.
       `[sessions.go:DB.SoftDeleteSession]`,
       `[sessions.go:DB.SoftDeleteSessions]`, `[sessions.go:DB.RestoreSession]`,
       `[sessions.go:DB.DeleteSession]`, `[sessions.go:DB.DeleteSessionIfTrashed]`,
-      `[sessions.go:DB.EmptyTrash]`, `[sessions.go:DB.DeleteSessions]`,
+      `[sessions.go:DB.ListTrashedSessions]`, `[sessions.go:DB.EmptyTrash]`,
+      `[sessions.go:DB.DeleteSessions]`,
       `[sessions.go:DB.PurgeExcludedSessions]`,
       `[sessions.go:DB.DeleteParserExcludedSessions]`,
       `[sessions.go:DB.RenameSession]`, `[sessions.go:DB.FindPruneCandidates]`,
@@ -227,7 +244,9 @@ export/import replication.
       `[sort.go:SortKey]`, `[sort.go:ResolvedSort]`, `[sort.go:ParseSortSpec]`,
       `[sort.go:ResolveSort]`, `[sort.go:NextSessionCursor]`,
       `[sort.go:NormalizeSessionLimit]`, `[sort.go:BuildSessionPage]`,
-      `[push_order.go:SortSessionsNewestFirst]`
+      `[push_order.go:SortSessionsNewestFirst]`,
+      `[session_models.go:SyntheticModel]`,
+      `[session_models.go:LoadSessionModels]`
     - Session batches, reads, replacements, pushes, deletions & exports:
       `[session_batch.go:SessionBatchWrite]`,
       `[session_batch.go:SessionWouldShortenError]`,
@@ -261,6 +280,13 @@ export/import replication.
       `[session_export.go:DB.ExportSessionSummaries]`,
       `[session_export.go:DB.ExportAllSessionSummaries]`,
       `[session_export.go:MergeSessionProjectCatalogEntry]`,
+      `[session_export_fields.go:EncodeSessionSummaryFields]`,
+      `[session_export_fields.go:ParseSessionExportFields]`,
+      `[session_export_usage.go:beginSessionExportSnapshot]`,
+      `[session_export_usage.go:pinSessionExportUsageCache]`,
+      `[session_export_usage.go:openSessionExportUsageCache]`,
+      `[session_export_usage.go:attachSessionExportUsageWithCache]`
+      (usage-cache-v24 snapshot pinning and loading for session exports),
       `[session_external_parents.go:ExternalRelationshipType]`,
       `[session_external_parents.go:ErrSessionExternalParentInvalid]`,
       `[session_external_parents.go:SessionExternalParent]`,
@@ -308,8 +334,10 @@ export/import replication.
       `[messages.go:ToolResult]`, `[messages.go:ToolResultEvent]`,
       `[messages.go:Message]`, `[messages.go:MessageSnapshot]`,
       `[messages.go:MessageWindow]`, `[messages.go:EmbeddableUnit]`,
-      `[messages.go:DB.GetMessages]`, `[messages.go:DB.BeginMessageSnapshot]`,
+      `[messages.go:MessageRows]`, `[messages.go:DB.GetMessages]`,
+      `[messages.go:DB.BeginMessageSnapshot]`,
       `[messages.go:DB.GetMessagesWindow]`, `[messages.go:DB.GetAllMessages]`,
+      `[messages.go:DB.GetResumeModelCounts]`,
       `[messages.go:DB.ScanEmbeddableUnits]`,
       `[messages.go:DB.ScanEmbeddableUnitsForSession]`,
       `[messages.go:DB.InsertMessages]`,
@@ -382,6 +410,7 @@ export/import replication.
       `[secret_findings.go:SecretFinding]`,
       `[secret_findings.go:DB.ReplaceSessionSecretFindings]`,
       `[secret_findings.go:DB.SessionSecretFindings]`,
+      `[secret_findings.go:DB.SecretFindingSource]`,
       `[secret_findings_list.go:SecretFindingPage]`,
       `[secret_findings_list.go:DB.ListSecretFindings]`,
       `[secret_scan_candidates.go:DB.SecretScanCandidates]`
@@ -467,6 +496,11 @@ export/import replication.
       `[analytics.go:DB.GetAnalyticsSignalSessions]`,
       `[analytics.go:DB.GetAnalyticsTopSessions]`,
       `[analytics_scope.go:MessageScope]`, `[analytics_kept.go:SavedPanel]`,
+      `[analytics_prewarm.go:PrewarmWindowDays]`,
+      `[analytics_prewarm.go:DB.NoteAnalyticsTimezone]`,
+      `[analytics_prewarm.go:DB.AnalyticsTimezoneWakes]`,
+      `[analytics_prewarm.go:DB.PrewarmDayKey]`,
+      `[analytics_prewarm.go:DB.PrewarmAnalyticsWindows]`,
       `[analytics_where.go:BuildAnalyticsWhere]`,
       `[dashboard_inputs.go:DashboardUsesMessageScope]`,
       `[governed.go:GovernedEvaluation]`,
@@ -592,12 +626,18 @@ export/import replication.
       `[unit_range.go:UnitOrdinalMax]`, `[unit_range.go:UnitBoundsQuerier]`,
       `[unit_range.go:DeriveUnitRanges]`,
       `[unit_range.go:DB.NearestUserBoundaries]`,
-      `[unit_range.go:DB.RunExtents]`
+      `[unit_range.go:DB.RunExtents]`,
+      `[session_name_index.go:sessionNameIndexDDL]`,
+      `[session_name_index.go:prepareSessionNameIndexTx]`,
+      `[session_name_index.go:buildSessionNameBatchTx]`,
+      `[session_name_index.go:sessionNameCandidates]`
     - Semantic vector hooks & fingerprints: `[vector.go:ErrSemanticUnavailable]`,
       `[vector.go:ErrSemanticTransient]`, `[vector.go:ErrDataPreparing]`,
       `[vector.go:SemanticUnavailableError]`, `[vector.go:VectorSearcher]`,
-      `[vector.go:SemanticReadinessProvider]`,
-      `[vector.go:RecallVectorSearcher]`, `[vector.go:DB.SetVectorSearcher]`,
+      `[vector.go:ProjectConceptSearcher]`,
+      `[vector.go:SemanticReadinessProvider]`, `[vector.go:MemoryBackendNamer]`,
+      `[vector.go:DB.MemoryBackendName]`, `[vector.go:RecallVectorSearcher]`,
+      `[vector.go:DB.SetVectorSearcher]`,
       `[vector.go:DB.SetVectorUnavailableError]`,
       `[vector.go:DB.SetRecallVectorSearcher]`, `[vector.go:DB.HasSemantic]`,
       `[vector.go:DB.SemanticReadiness]`, `[classifier_hash.go:ClassifierHash]`,
@@ -634,8 +674,9 @@ export/import replication.
       `[recall_vector.go:DB.RecallCorpusRevision]`,
       `[recall_vector.go:DB.ScanRecallEmbeddingUnits]`
     - Insights, signals & friction: `[insights.go:Insight]`,
-      `[insights.go:DB.InsertInsight]`, `[insights.go:DB.GetCachedInsight]`,
-      `[insights.go:DB.ListInsights]`, `[signals.go:SessionSignalUpdate]`,
+      `[insights.go:DB.InsertInsight]`, `[insights.go:DB.GetInsight]`,
+      `[insights.go:DB.GetCachedInsight]`, `[insights.go:DB.ListInsights]`,
+      `[insights.go:DB.DeleteInsight]`, `[signals.go:SessionSignalUpdate]`,
       `[signals.go:ToolObservation]`, `[signals.go:DB.UpdateSessionSignals]`,
       `[signals.go:DB.BackfillSignals]`,
       `[signals.go:RecomputeSignalsForAutomationChange]`,
@@ -649,15 +690,25 @@ export/import replication.
       `[friction.go:DB.ReplaceSessionFrictionAtRevision]`,
       `[friction_digest.go:FrictionDigest]`,
       `[friction_digest.go:DB.SaveFrictionDigest]`,
+      `[friction_groups.go:ErrFrictionGroupsUnavailable]`,
+      `[friction_groups.go:FrictionErrorGroupReader]`,
+      `[friction_groups.go:FrictionErrorGroup]`,
+      `[friction_groups.go:DB.FrictionErrorGroups]`,
+      `[friction_groups.go:ReadFrictionErrorGroups]`,
       `[friction_issue.go:FrictionIssueLink]`,
       `[friction_issue.go:FrictionFilingState]`,
+      `[friction_issue.go:FrictionIssueLinkWriter]`,
       `[friction_issue.go:DB.SaveFrictionIssueLink]`,
       `[friction_issue.go:DB.AddFrictionIssueLinkUnlessPaused]`,
+      `[friction_list.go:FrictionReader]`,
       `[friction_list.go:DB.ListFrictionFindings]`,
       `[friction_list.go:DB.ListFrictionDigests]`,
       `[friction_list.go:DB.ListFrictionPatterns]`,
       `[friction_messages.go:FrictionInputFits]`,
       `[friction_messages.go:DB.GetFrictionMessages]`,
+      `[friction_retry.go:FrictionRetrySQL]`,
+      `[friction_retry.go:FrictionRetryPosition]`,
+      `[friction_usage.go:FrictionUsageSource]`,
       `[friction_usage.go:DB.FrictionUsageForSessions]`,
       `[friction_usage.go:DB.FrictionArchiveSpend]`
 - **Archive Policy, Artifacts, Remote Sync, Reporting & Projects/Worktrees**:
@@ -718,6 +769,8 @@ export/import replication.
       `[project_identity.go:DB.UpsertProjectIdentityObservation]`,
       `[project_identity.go:DB.UpsertSessionWithProjectIdentity]`,
       `[project_identity.go:DB.RestoreSessionProjectsFromIdentitySnapshots]`,
+      `[project_identity.go:DB.ListProjectIdentityObservations]`,
+      `[project_identity.go:DB.BuildProjectIdentityMap]`,
       `[project_identity.go:DB.LoadProjectIdentityPublicationDelta]`,
       `[project_identity_backfill.go:ProjectIdentityBackfillName]`,
       `[project_identity_backfill.go:DB.EnsureProjectIdentityBackfillQueued]`,
@@ -750,7 +803,7 @@ export/import replication.
 ## Invariants
 
 - **Schema & DDL Grounding (`schema.sql` and Go dynamic DDL)**:
-    - `schema.sql` defines 99 `CREATE TABLE IF NOT EXISTS` tables: `sessions`,
+    - `schema.sql` defines 102 `CREATE TABLE IF NOT EXISTS` tables: `sessions`,
       `session_push_receipts`, `provider_freshness`, `messages`,
       `artifact_export_queue`, `artifact_publications`,
       `artifact_publication_revisions`, `artifact_checkpoint_heads`,
@@ -762,7 +815,8 @@ export/import replication.
       `recall_evidence`, `recall_query_events`, `recall_query_exposures`,
       `recall_extract_generations`, `recall_extract_progress`,
       `pinned_messages`, `starred_sessions`, `session_labels`,
-      `session_external_parents`, `excluded_sessions`, `skipped_files`,
+      `session_pr_links`, `session_external_parents`, `excluded_sessions`,
+      `codex_retry_events`, `codex_retry_cursors`, `skipped_files`,
       `source_failures`, `local_session_source_baselines`,
       `claude_subagent_sources`, `remote_skipped_files`,
       `worktree_project_mappings`, `session_project_assignments`,
@@ -790,7 +844,7 @@ export/import replication.
       `archive_attachment_sources`, `archive_session_provenance`,
       `commit_links`, `commit_trailers`, `codex_fork_state`,
       `codex_cloud_accounts`, `image_text_cache`, `image_text_occurrences`, and
-      `branch_pushes` (`[schema.sql:L2-L1917]`).
+      `branch_pushes` (`[schema.sql:L2-L1969]`).
     - Dynamic virtual/runtime tables in the archive DB: `messages_fts`,
       `messages_cjk_fts`, `recall_entries_fts`, `recall_evidence_fts`
       (`[dialogue.go:rebuildMessageFTS]`, `[db.go:schemaFTS]`,
@@ -801,7 +855,15 @@ export/import replication.
       `message_trigram_fts`, `thinking_trigram_fts`, `tool_input_trigram_fts`,
       `tool_result_trigram_fts`, `tool_event_trigram_fts`
       (`[substring_index.go:schemaSubstringIndex]`,
-      `[substring_index.go:toolSubstringDDL]`).
+      `[substring_index.go:toolSubstringDDL]`), and `session_name_trigram_fts`
+      (contentless FTS5 trigram table over
+      `COALESCE(display_name, session_name)` and `first_message`, maintained by
+      triggers `session_name_trigram_fts_ai`, `session_name_trigram_fts_ad`, and
+      `session_name_trigram_fts_au` and tracked via
+      `stats['session_name_index_ready']`;
+      `[session_name_index.go:sessionNameIndexDDL]`,
+      `[session_name_index.go:prepareSessionNameIndexTx]`,
+      `[session_name_index.go:buildSessionNameBatchTx]`).
     - Separate isolated usage-cache DB tables (`usage_cache_schema.go`):
       `usage_cache_metadata`, `usage_cached_sessions`, `usage_facts`,
       `cursor_usage_facts`, `usage_rollup_timezones`, `usage_rollup_days`,
@@ -817,16 +879,18 @@ export/import replication.
       `applySchemaColumnMigrations` adds columns to legacy DBs, so `schema.sql`
       must never reference newly migrated columns such as `sessions.sync_marker`
       (installed separately by `installSyncMarkerSchemaLocked`) or
-      `usage_events.occurred_at_us` (`[schema.sql:L313-L315]`,
-      `[schema.sql:L1200-L1205]`, `[db.go:installSyncMarkerSchemaLocked]`).
+      `usage_events.occurred_at_us` (`[schema.sql:L316-L318]`,
+      `[schema.sql:L1251-L1256]`, `[db.go:installSyncMarkerSchemaLocked]`).
     - Foreign-key-free survival invariants: `session_push_receipts`,
       `artifact_export_queue`, `recall_query_events`, `recall_query_exposures`,
-      `session_labels`, `commit_links`, `commit_trailers`, `raw_archive_*`,
-      `friction_digests`, `friction_digest_sessions`, `friction_patterns`,
-      `friction_issue_links`, and `friction_filing_state` intentionally omit FKs
-      to `sessions` so evidence, reservations, and tombstones survive session
-      deletion and resync (`[schema.sql:L117-L198]`, `[schema.sql:L715-L832]`,
-      `[schema.sql:L1480-L1858]`).
+      `session_labels`, `session_pr_links`, `codex_retry_events` (cleared via
+      trigger `codex_retry_session_excluded` on `excluded_sessions` insert),
+      `commit_links`, `commit_trailers`, `raw_archive_*`, `friction_digests`,
+      `friction_digest_sessions`, `friction_patterns`, `friction_issue_links`,
+      and `friction_filing_state` intentionally omit FKs to `sessions` so
+      evidence, reservations, and tombstones survive session deletion and resync
+      (`[schema.sql:L118-L201]`, `[schema.sql:L718-L843]`,
+      `[schema.sql:L873-L895]`, `[schema.sql:L1532-L1910]`).
 - **Connection Pools, Write Serialization & Maintenance Barriers**:
     - `DB.mu` serializes all archive writes; `DB.compactMu` serializes compaction;
       `DB.writer` and `DB.reader` are `atomic.Pointer[sql.DB]` pools (`writer`
@@ -989,7 +1053,7 @@ export/import replication.
       (`[money_migration.go:migrateMoneyColumnsLocked]`,
       `[usage.go:getDailyUsageLegacy]`,
       `[usage_cost_allocation.go:allocateUsageCostByKey]`,
-      `[session_usage_totals.go:SessionUsageTotal]`, `[schema.sql:L324-L350]`).
+      `[session_usage_totals.go:SessionUsageTotal]`, `[schema.sql:L327-L361]`).
     - Usage cache generations (`usageCacheFormatVersion = 24`) use `.lease`
       `flock` files, `reset_epoch` rewind detection, CAS zone claims
       (`claimUsageZone`), `BEGIN IMMEDIATE` write serialization, detached worker
@@ -1039,16 +1103,37 @@ export/import replication.
       `reporting_cursor_ledger.go`) pad usage scans by `+-14h`, reload full
       history for `CopilotReportedCostSource` multi-day allocation, resolve
       machine origins/aliases and deduplicate repeated Codex cloud sessions onto
-      `activityCopy`, require joint schema 5/6 and local installation ID,
-      isolate 1:1 local reply-touch attribution (`tool_calls.repository_touches`
-      last-touch wins) and deduplicate `scopedReplyFirstSeen` across hours, and
-      read UTC `cursor_account_polls`
-      (`[reporting_source.go:DB.loadReportingExportSource]`,
+      `activityCopy`, require a joint reporting schema
+      (`export.IsJointReportingSchema`: `5`, `6`, `7`
+      \[`ReportingCursorSchemaVersion`\], or `8`
+      \[`ReportingTouchSchemaVersion`\]; `reporting_export.go` and
+      `reporting_source.go` handle schema `7` Cursor ledgers/Codex cloud
+      accounts and schema `8` reply-touch attribution) and a recorded local
+      installation ID, isolate 1:1 local reply-touch attribution
+      (`tool_calls.repository_touches` last-touch wins) and deduplicate
+      `scopedReplyFirstSeen` across hours, and read UTC `cursor_account_polls`
+      (`[reporting_export.go:reportingHoursFromMachineSource]`,
+      `[reporting_source.go:DB.loadReportingExportSource]`,
       `[reporting_identity.go:partitionReportingProjects]`,
       `[reporting_joint.go:jointReportingHour]`,
       `[reporting_machines.go:loadReportingMachineIdentity]`,
       `[reporting_replies.go:loadReportingReplies]`,
       `[reporting_cursor_ledger.go:loadReportingCursorPolls]`).
+    - Session summary exports (`session_export_usage.go`) pin `usage-cache-v24`
+      read-only before opening the archive read transaction
+      (`beginSessionExportSnapshot`), reject caches ahead of archive
+      mutation/deletion revisions or exceeding
+      `sessionExportMaxDirtyPropagation` (`4096`), and fall back to bounded raw
+      batches (`sessionExportRawFallbackBatch = 250`); `SaveCodexRetryPage`
+      skips writes when `ArchiveContent().OmitsToolContent()` and holds back the
+      cursor (`awaitsRollout = true`) while a Codex session's root `cwd` is
+      missing; `DB.FrictionErrorGroups` verifies `error_group_key` on
+      `friction_findings` via `pragma_table_info`, returning
+      `ErrFrictionGroupsUnavailable` on older schemas
+      (`[session_export_usage.go:beginSessionExportSnapshot]`,
+      `[session_export_usage.go:openSessionExportUsageCache]`,
+      `[codex_retry_events.go:DB.SaveCodexRetryPage]`,
+      `[friction_groups.go:DB.FrictionErrorGroups]`).
     - `recall_extract.go` enforces the privacy boundary (`is_automated = 0`,
       `secret_leak_count = 0`, `secrets_rules_version IN (...)`, no
       disqualifying `secret_findings`, `ended_at <= QuietCutoff`), and
@@ -1107,11 +1192,12 @@ export/import replication.
       `[message_usage_counters.go:usageCounterFillBatchSize]`,
       `[usage_cache_source_pgtest.go:UsageCacheReader.SetWarmRetryDelayForTest]`).
 - **SQLite Mutations, DDL, PRAGMAs & `ATTACH DATABASE`**:
-    - Archive writes mutate all 99 schema tables, FTS5/trigram virtual tables,
-      triggers, `PRAGMA user_version`, `PRAGMA foreign_keys`,
-      `PRAGMA journal_size_limit`, `PRAGMA wal_checkpoint(PASSIVE|TRUNCATE)`,
-      `PRAGMA optimize`, `ANALYZE`, `VACUUM`, `VACUUM INTO`, and temporary
-      tables (`usage_rollup_build_sessions`) (`[db.go:open]`, `[db.go:Vacuum]`,
+    - Archive writes mutate all 102 schema tables, FTS5/trigram virtual tables
+      (including `session_name_trigram_fts` and its triggers), triggers,
+      `PRAGMA user_version`, `PRAGMA foreign_keys`, `PRAGMA journal_size_limit`,
+      `PRAGMA wal_checkpoint(PASSIVE|TRUNCATE)`, `PRAGMA optimize`, `ANALYZE`,
+      `VACUUM`, `VACUUM INTO`, and temporary tables
+      (`usage_rollup_build_sessions`) (`[db.go:open]`, `[db.go:Vacuum]`,
       `[db.go:CheckpointWALTruncate]`,
       `[analytics_index.go:ensureAnalyticsIndexLocked]`, `[compact.go:Compact]`,
       `[recall_review_migration.go:migrateRecallReviewStateConstraintLocked]`,
