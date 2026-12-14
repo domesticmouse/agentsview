@@ -17,6 +17,8 @@ import (
 	"go.kenn.io/agentsview/internal/antigravityplugin"
 )
 
+const antigravityRuntimeServerName = antigravityplugin.PluginName + "_" + antigravityplugin.ServerName
+
 type antigravityWarning struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -268,9 +270,13 @@ func collectAntigravityWarnings(projectRoot string, env antigravityEnv) []antigr
 		strings.TrimSpace(env.getenv("AGENTSVIEW_MEMORY_PG")) != "" {
 		warnings = append(warnings, antigravityWarning{
 			Code: "memory_env_split_brain",
-			Message: "AGENTSVIEW_MEMORY_SERVER or AGENTSVIEW_MEMORY_PG is set; those targets apply only to " +
-				"the global --profile memory server (agentsview), while the workspace full-profile server " +
-				"(agentsview-traces_agentsview) runs concurrently and queries the local daemon/SQLite archive",
+			Message: fmt.Sprintf(
+				"AGENTSVIEW_MEMORY_SERVER or AGENTSVIEW_MEMORY_PG is set; those targets apply only to "+
+					"the global --profile memory server (%s), while the workspace full-profile server "+
+					"(%s) runs concurrently and queries the local daemon/SQLite archive",
+				antigravityplugin.ServerName,
+				antigravityRuntimeServerName,
+			),
 		})
 	}
 
@@ -372,7 +378,7 @@ func writeAntigravityHuman(w io.Writer, out antigravityCLIReport) error {
 		}
 	}
 	if out.Action == "install" {
-		if _, err := fmt.Fprintln(w, "Next: reload or reopen the project in Antigravity to activate the full-profile agentsview-traces_agentsview MCP server."); err != nil {
+		if _, err := fmt.Fprintf(w, "Next: reload or reopen the project in Antigravity to activate the full-profile %s MCP server.\n", antigravityRuntimeServerName); err != nil {
 			return err
 		}
 	}

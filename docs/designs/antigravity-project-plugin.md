@@ -46,9 +46,9 @@ Developers who run Antigravity alongside AgentsView currently have no
 1. **Manual Antigravity plugin authoring is error-prone:** Native Antigravity
    workspace plugins require specific directory placement
    (`.agents/plugins/<dir>/`), strict JSON manifests (`plugin.json` and
-   `mcp_config.json`), and care around Antigravity's shared global namespace
-   where workspace plugin and MCP server names outrank global
-   `~/.gemini/config/` entries.
+   `mcp_config.json`), and care around Antigravity's
+   `<plugin_name>_<server_name>` MCP server namespacing and plugin name
+   collision rules.
 1. **Portability vs. local setup hazards:** Copying patterns from user-global
    setup (`agentsview agent setup`) risks leaking machine-local binary paths,
    private server URLs, token-file paths, or CLI `"dev"` build versions into
@@ -475,10 +475,13 @@ Human-mode output sanitizes all filesystem paths and external values through
   while `fullSkills` enables `get_tool_calls`), requires adding `profile`
   attribution to `internal/mcp/calllog.go`, and risks silent split-brain reads
   across remote and local archives.
-- **Reason for Rejection**: Rejected by author: workspace shadowing of
-  `"agentsview"` exposes the ~24-tool superset through one stdio process with
-  zero duplicate tools or conflicting instructions. Remains the documented
-  fallback if empirical Antigravity testing shows colliding server keys fail.
+- **Reason for Rejection**: Superseded by empirical Antigravity behavior:
+  Antigravity automatically namespaces plugin MCP servers as
+  `<plugin_name>_<server_name>` (`agentsview-traces_agentsview`), so renaming
+  the server key inside `mcp_config.json` is unnecessary and would only
+  produce a redundant name (`agentsview-traces_agentsview-traces`). Keeping
+  server key `"agentsview"` keeps the manifest minimal while documenting
+  concurrent dual-process and `memory_env_split_brain` behavior.
 
 ### Alternative C: Add a Disjoint `--profile trace` MCP Profile Under a Separate Server Key
 
@@ -488,9 +491,11 @@ Human-mode output sanitizes all filesystem paths and external values through
   stdio processes, splits `search_content`/`get_messages` from
   `get_tool_calls` across two server prefixes, and leaves the trace server
   incomplete when the global memory server is turned off.
-- **Reason for Rejection**: Rejected by author: workspace shadowing of
-  `"agentsview"` avoids introducing a third MCP profile and keeps all trace
-  tools under one server.
+- **Reason for Rejection**: Rejected by author: keeping `agentsview-traces` on
+  `--profile full` avoids introducing a third MCP profile, keeps all trace
+  tools under `agentsview-traces_agentsview` even when the global memory
+  server is disabled, and lets users who want a single process disable the
+  global `agentsview` server or use the workspace plugin standalone.
 
 ### Alternative D: Bundle `skills/`, `rules/AGENTS.md`, `hooks.json`, or Subagents into the Project Plugin
 
@@ -811,9 +816,10 @@ ______________________________________________________________________
       `<scratch-repo>/.agents/plugins/agentsview-traces/{plugin.json,mcp_config.json}`
       with the exact schemas above, open `<scratch-repo>` in Antigravity
       alongside global `~/.gemini/config/mcp_config.json` (`--profile memory`),
-      and verify: (a) workspace `"agentsview"` cleanly overrides global
-      `"agentsview"` and advertises all ~24 tools (confirming `get_tool_calls`
-      and `get_session_usage` execute), (b) `"author"` object metadata loads
+      and verify: (a) workspace `"agentsview"` is exposed as
+      `agentsview-traces_agentsview` alongside any global `"agentsview"` entry
+      and advertises all ~24 tools (confirming `get_tool_calls` and
+      `get_session_usage` execute), (b) `"author"` object metadata loads
       cleanly, and (c) behavior when `.agents/plugins.json` is present.
 - **Compilation & Build:**
     - `make build`
