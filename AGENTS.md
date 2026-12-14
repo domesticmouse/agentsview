@@ -26,7 +26,7 @@ service.
 
 - **Source instances and read-only mirrors (`internal/readbase/`,
   `internal/postgres/`, `internal/clickhouse/`):** A local source instance
-  owns ingestion and project corrections (see [domain terms](CONTEXT.md)) and
+  owns ingestion and project corrections (see [domain terms](GLOSSARY.md)) and
   can replicate to PostgreSQL/CockroachDB or ClickHouse for multi-machine
   read-only serving. Shared replica catalog, analytics, and transcript read
   contracts live in `internal/readbase/` so mirror backends stay aligned with
@@ -71,7 +71,7 @@ for project facts, setup, and commands.
 | S3 ingest, `S3Provider`, or `Source.S3Discovery`                                           | [S3 provider rules](docs/agents/s3-providers.md)                                                  |
 | Any frontend file                                                                          | [Frontend instructions](frontend/AGENTS.md)                                                       |
 | Frontend controls, styling, accessibility, or reusable components                          | [Frontend instructions](frontend/AGENTS.md), [Design guide](DESIGN.md), [Product](PRODUCT.md)     |
-| Domain terminology (projects, mapping rules, observed folders, mirrors)                    | [Domain language](CONTEXT.md)                                                                     |
+| Domain terminology (projects, mapping rules, observed folders, mirrors)                    | [Domain language](GLOSSARY.md)                                                                    |
 | Provider formats, parsers, usage/cost accounting, or new providers (reverify in change)    | [Session format sources](docs/internal/session-format-sources.md)                                 |
 | Public/internal docs, writing style, changelogs, release notes, screenshots, deploy        | [Docs maintainer guide](docs/README.md), [Capture guide](docs/screenshots/README.md)              |
 
@@ -207,5 +207,5 @@ Default five-role triage vocabulary (`needs-triage`, `needs-info`,
 
 ### Domain docs
 
-Single-context layout (`CONTEXT.md` at repo root and `docs/adr/`). See
+Single-context layout (`GLOSSARY.md` at repo root and `docs/adr/`). See
 `docs/agents/domain.md`.
