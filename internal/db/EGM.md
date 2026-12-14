@@ -1179,9 +1179,12 @@ export/import replication.
       `[friction_groups.go:DB.FrictionErrorGroups]`).
     - `recall_extract.go` enforces the privacy boundary (`is_automated = 0`,
       `secret_leak_count = 0`, `secrets_rules_version IN (...)`, no
-      disqualifying `secret_findings`, `ended_at <= QuietCutoff`), and
+      disqualifying `secret_findings`, `ended_at <= QuietCutoff`),
+      `buildRecallEntryWhere` filters `RecallQuery.Agent` via `CSVFilterValues`
+      (exact single match or `IN (...)`, no implicit aliasing), and
       `ReviewRecallEntry` requires `provenance_ok != 0` before approving
       `unreviewed_auto` entries (`[recall_extract.go:extractEligibleSessionSQL]`,
+      `[recall.go:buildRecallEntryWhere]`,
       `[recall_review.go:DB.ReviewRecallEntry]`).
     - `EvaluateGovernedSessions`, `worktree_mappings.go`, and
       `ApplyWorktreeReclassification` protect manual

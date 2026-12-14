@@ -478,10 +478,29 @@ func matchesContext(m Entry, q Query) bool {
 	if q.GitBranch != "" && m.GitBranch != q.GitBranch {
 		return false
 	}
-	if q.Agent != "" && m.Agent != q.Agent {
+	if !matchesAgentFilter(m.Agent, q.Agent) {
 		return false
 	}
 	return true
+}
+
+func matchesAgentFilter(entryAgent, filter string) bool {
+	if strings.TrimSpace(filter) == "" {
+		return true
+	}
+	matched := false
+	hasValues := false
+	for raw := range strings.SplitSeq(filter, ",") {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		hasValues = true
+		if entryAgent == v {
+			matched = true
+		}
+	}
+	return !hasValues || matched
 }
 
 func scoreEntry(

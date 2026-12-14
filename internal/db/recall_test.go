@@ -925,6 +925,58 @@ func TestQueryRecallEntriesTrimsExactMatchFilters(t *testing.T) {
 	assert.Equal(t, "m1", page.RecallEntries[0].ID)
 }
 
+func TestRecallEntriesAgentCSVFilter(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+
+	for _, tc := range []struct {
+		id    string
+		agent string
+	}{
+		{"s-agy", "antigravity"},
+		{"s-cli", "antigravity-cli"},
+		{"s-claude", "claude"},
+	} {
+		insertSession(t, d, tc.id, "agentsview", func(s *Session) {
+			s.Agent = tc.agent
+		})
+		_, err := d.InsertRecallEntry(ctx, RecallEntry{
+			ID:              "rec-" + tc.agent,
+			Type:            "fact",
+			Scope:           "project",
+			Status:          "accepted",
+			Title:           "Trace review convention",
+			Body:            "Verify workspace plugin trace notes for " + tc.agent,
+			Project:         "agentsview",
+			Agent:           tc.agent,
+			SourceSessionID: tc.id,
+		})
+		require.NoError(t, err)
+	}
+
+	// Exact single agent: no aliasing between antigravity and antigravity-cli.
+	listExact, err := d.ListRecallEntries(ctx, RecallQuery{Agent: "antigravity", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, listExact, 1)
+	assert.Equal(t, "rec-antigravity", listExact[0].ID)
+
+	queryExact, err := d.QueryRecallEntries(ctx, RecallQuery{Text: "trace review", Agent: "antigravity", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, queryExact.RecallEntries, 1)
+	assert.Equal(t, "rec-antigravity", queryExact.RecallEntries[0].ID)
+
+	// Comma-separated agents match both antigravity and antigravity-cli, excluding claude.
+	listCSV, err := d.ListRecallEntries(ctx, RecallQuery{Agent: "antigravity, antigravity-cli", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, listCSV, 2)
+	assert.ElementsMatch(t, []string{"rec-antigravity", "rec-antigravity-cli"}, []string{listCSV[0].ID, listCSV[1].ID})
+
+	queryCSV, err := d.QueryRecallEntries(ctx, RecallQuery{Text: "trace review", Agent: "antigravity,antigravity-cli", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, queryCSV.RecallEntries, 2)
+	assert.ElementsMatch(t, []string{"rec-antigravity", "rec-antigravity-cli"}, []string{queryCSV.RecallEntries[0].ID, queryCSV.RecallEntries[1].ID})
+}
+
 func TestQueryRecallEntriesTieBreaksByStableSourceEpisode(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

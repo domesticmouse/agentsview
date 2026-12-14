@@ -1672,3 +1672,20 @@ func TestRankThisWeekUsesCalendarWeekWindow(t *testing.T) {
 	assert.InDelta(t, 1.0, byID["m-thisweek"].Breakdown.TemporalBoost, 1e-9)
 	assert.InDelta(t, 0.0, byID["m-lastweek"].Breakdown.TemporalBoost, 1e-9)
 }
+
+func TestRankFiltersAgentCSV(t *testing.T) {
+	entries := []recall.Entry{
+		{ID: "m-agy", Agent: "antigravity", Title: "Workspace plugin", Body: "Antigravity desktop trace notes.", Status: recall.StatusAccepted},
+		{ID: "m-cli", Agent: "antigravity-cli", Title: "Workspace plugin", Body: "Antigravity CLI trace notes.", Status: recall.StatusAccepted},
+		{ID: "m-claude", Agent: "claude", Title: "Workspace plugin", Body: "Claude trace notes.", Status: recall.StatusAccepted},
+	}
+
+	gotExact := recall.Rank(entries, recall.Query{Text: "workspace plugin", Agent: "antigravity"})
+	require.Len(t, gotExact, 1)
+	assert.Equal(t, "m-agy", gotExact[0].Entry.ID)
+
+	gotCSV := recall.Rank(entries, recall.Query{Text: "workspace plugin", Agent: " antigravity , antigravity-cli "})
+	require.Len(t, gotCSV, 2)
+	ids := []string{gotCSV[0].Entry.ID, gotCSV[1].Entry.ID}
+	assert.ElementsMatch(t, []string{"m-agy", "m-cli"}, ids)
+}

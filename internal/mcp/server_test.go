@@ -222,10 +222,10 @@ func TestServer_GetMemoryStatus(t *testing.T) {
 	assert.Equal(t, service.MemoryPartial, status.Status)
 }
 
-// Measured catalogs: full 101,656 bytes, memory 25,808 bytes.
+// Measured catalogs: full 102,246 bytes, memory 25,861 bytes.
 // Increases need review and matching docs/mcp.md updates.
 const (
-	fullCatalogBudget   = 101_700
+	fullCatalogBudget   = 102_300
 	memoryCatalogBudget = 25_900
 )
 
@@ -830,4 +830,106 @@ func TestServerCollectionOffBudget(t *testing.T) {
 		assert.Contains(t, content, body)
 		assert.NotContains(t, content, "body_cursor")
 	})
+}
+
+func TestNewServer_AgentSchemaDescriptionsAndSkillsGuidance(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	srv := newServer(ServeOptions{
+		Service: service.NewDirectBackend(d, nil, withTestDocbank()),
+		Profile: ProfileFull,
+	})
+	tools := listCatalog(t, srv)
+
+	expectedTools := []string{
+		ToolQueryRecall,
+		ToolListRecall,
+		ToolListSessions,
+		ToolSearchContent,
+		ToolGetUsageSummary,
+		ToolGetToolUsage,
+		ToolGetQualitySignals,
+		ToolGetTermTrends,
+		ToolGetActivityReport,
+		ToolCompareUsage,
+	}
+
+	byName := make(map[string]*mcp.Tool, len(tools.Tools))
+	for _, tool := range tools.Tools {
+		byName[tool.Name] = tool
+	}
+
+	for _, name := range expectedTools {
+		tool, ok := byName[name]
+		require.True(t, ok, "expected tool %s to be registered", name)
+		rawSchema, err := json.Marshal(tool.InputSchema)
+		require.NoError(t, err)
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		require.NoError(t, json.Unmarshal(rawSchema, &schema))
+		desc := schema.Properties["agent"].Description
+		assert.NotEmpty(t, desc, "tool %s missing agent description", name)
+		assert.Contains(t, desc, "comma-separated", "tool %s should document comma-separated agent filtering", name)
+		assert.Contains(t, desc, "antigravity,antigravity-cli", "tool %s should mention antigravity,antigravity-cli", name)
+		assert.NotContains(t, desc, "Restrict to one agent", "tool %s has stale single-agent wording", name)
+	}
+
+	st, ct := newInMemoryPair(t, srv)
+	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+	res, err := ct.CallTool(t.Context(), callParams(ToolSkills, map[string]any{"name": "agentsview-finding-history"}))
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	require.NotEmpty(t, res.Content)
+	guide := res.Content[0].(*mcp.TextContent).Text
+	assert.Contains(t, guide, "antigravity")
+	assert.Contains(t, guide, "antigravity-cli")
+	assert.Contains(t, guide, "antigravity,antigravity-cli")
+
+	// Verify list_recall and query_recall support comma-separated agent filters
+	// without aliasing antigravity to antigravity-cli.
+	for _, tc := range []struct {
+		id    string
+		agent string
+	}{
+		{"agy-1", "antigravity"},
+		{"agy-cli-1", "antigravity-cli"},
+		{"claude-1", "claude"},
+	} {
+		dbtest.SeedSession(t, d, tc.id, "proj", func(s *db.Session) { s.Agent = tc.agent })
+		_, err := d.InsertRecallEntry(t.Context(), db.RecallEntry{
+			ID:              "rec-" + tc.agent,
+			Type:            "fact",
+			Scope:           "project",
+			Status:          "accepted",
+			Title:           "Antigravity trace guidance",
+			Body:            "CSV agent filter note for " + tc.agent,
+			Project:         "proj",
+			Agent:           tc.agent,
+			SourceSessionID: tc.id,
+		})
+		require.NoError(t, err)
+	}
+
+	listRes, err := ct.CallTool(t.Context(), callParams(ToolListRecall, map[string]any{"agent": "antigravity,antigravity-cli"}))
+	require.NoError(t, err)
+	require.False(t, listRes.IsError)
+	listed := decodeStructured[listRecallOut](t, listRes)
+	require.Len(t, listed.Entries, 2)
+	assert.ElementsMatch(t, []string{"rec-antigravity", "rec-antigravity-cli"}, []string{listed.Entries[0].ID, listed.Entries[1].ID})
+
+	queryRes, err := ct.CallTool(t.Context(), callParams(ToolQueryRecall, map[string]any{"query": "Antigravity trace guidance", "agent": "antigravity,antigravity-cli"}))
+	require.NoError(t, err)
+	require.False(t, queryRes.IsError)
+	queried := decodeStructured[queryRecallOut](t, queryRes)
+	require.Len(t, queried.Entries, 2)
+	assert.ElementsMatch(t, []string{"rec-antigravity", "rec-antigravity-cli"}, []string{queried.Entries[0].ID, queried.Entries[1].ID})
+
+	exactRes, err := ct.CallTool(t.Context(), callParams(ToolListRecall, map[string]any{"agent": "antigravity"}))
+	require.NoError(t, err)
+	require.False(t, exactRes.IsError)
+	exact := decodeStructured[listRecallOut](t, exactRes)
+	require.Len(t, exact.Entries, 1)
+	assert.Equal(t, "rec-antigravity", exact.Entries[0].ID)
 }

@@ -102,7 +102,9 @@ hints, and per-call JSONL telemetry `[server.go:ServeStdio]`,
   `concepts` `[tools.go:searchContent]`, `[tools.go:searchPattern]`.
   `listSessions` and `usageSummary` enforce that `git_branch` requires a
   single `project` via `mcpBranchToken` (with `usageSummary` explicitly
-  rejecting comma-separated `project` lists) `[tools.go:listSessions]`,
+  rejecting comma-separated `project` lists), and all 10 `agent`-filtered
+  tools accept exact or comma-separated `agent` values (including
+  `antigravity,antigravity-cli`, without aliasing) `[tools.go:listSessions]`,
   `[tools.go:usageSummary]`, `[tools.go:mcpBranchToken]`.
 - Redaction, bounds & active exclusion: `get_tool_calls` redacts JSON string
   tokens via `secrets.Redact` up to `utf8.UTFMax*maxChars + 8192` bytes;

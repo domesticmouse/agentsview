@@ -295,7 +295,7 @@ type queryRecallIn struct {
 	Project         string `json:"project,omitempty" jsonschema:"Filter by project name."`
 	CWD             string `json:"cwd,omitempty" jsonschema:"Filter by working directory."`
 	GitBranch       string `json:"git_branch,omitempty" jsonschema:"Filter by git branch."`
-	Agent           string `json:"agent,omitempty" jsonschema:"Filter by agent."`
+	Agent           string `json:"agent,omitempty" jsonschema:"Filter by agent or comma-separated list (e.g. antigravity,antigravity-cli)."`
 	Type            string `json:"type,omitempty" jsonschema:"Filter by recall entry type."`
 	Scope           string `json:"scope,omitempty" jsonschema:"Filter by recall scope."`
 	ExtractorMethod string `json:"extractor_method,omitempty" jsonschema:"Filter by extractor method."`
@@ -336,7 +336,7 @@ type listRecallIn struct {
 	Project         string `json:"project,omitempty"`
 	CWD             string `json:"cwd,omitempty"`
 	GitBranch       string `json:"git_branch,omitempty"`
-	Agent           string `json:"agent,omitempty"`
+	Agent           string `json:"agent,omitempty" jsonschema:"Filter by agent or comma-separated list (e.g. antigravity,antigravity-cli)."`
 	Type            string `json:"type,omitempty"`
 	Scope           string `json:"scope,omitempty"`
 	Status          string `json:"status,omitempty"`
@@ -380,7 +380,7 @@ func (t *toolset) listRecall(ctx context.Context, _ *mcp.CallToolRequest, in lis
 
 type listSessionsIn struct {
 	Project          string   `json:"project,omitempty" jsonschema:"Filter by project name."`
-	Agent            string   `json:"agent,omitempty" jsonschema:"Filter by agent (e.g. claude, codex, gemini, antigravity)."`
+	Agent            string   `json:"agent,omitempty" jsonschema:"Filter by agent or comma-separated list (e.g. claude, codex, antigravity,antigravity-cli)."`
 	Machine          string   `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
 	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Filter by git branch name. Requires project; the branch is scoped to that project."`
 	DateFrom         string   `json:"date_from,omitempty" jsonschema:"Only sessions on or after this date (YYYY-MM-DD)."`
@@ -1108,7 +1108,7 @@ type searchContentIn struct {
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Substring/regex/terms/semantic/hybrid result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
-	Agent            string   `json:"agent,omitempty" jsonschema:"Restrict to one agent."`
+	Agent            string   `json:"agent,omitempty" jsonschema:"Filter by agent or comma-separated list (e.g. antigravity,antigravity-cli)."`
 	SessionID        string   `json:"session_id,omitempty" jsonschema:"Full stored session ID or raw UUID matching one session. Without pattern, query, or concepts, list its messages, ignoring mode and include flags and including active, one-shot, and automated sessions."`
 	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Restrict to one exact git branch."`
 	Failed           bool     `json:"failed,omitempty" jsonschema:"Only failed tool results."`
@@ -1508,7 +1508,7 @@ type usageSummaryIn struct {
 	From      string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD)."`
 	To        string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD)."`
 	Project   string `json:"project,omitempty" jsonschema:"Filter by project."`
-	Agent     string `json:"agent,omitempty" jsonschema:"Filter by agent."`
+	Agent     string `json:"agent,omitempty" jsonschema:"Filter by agent or comma-separated list (e.g. antigravity,antigravity-cli)."`
 	Machine   string `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
 	GitBranch string `json:"git_branch,omitempty" jsonschema:"Filter by git branch name. Requires project; the branch is scoped to that project."`
 	ByBranch  bool   `json:"by_branch,omitempty" jsonschema:"Add cost per (project, branch) in branchTotals and each day's branchBreakdowns."`

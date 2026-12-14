@@ -165,8 +165,16 @@ the session's labels, pull request links, and parent session. For details, see
 so an empty `models` list there means unknown. Connection instructions use the
 `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and all optional tools, the full tool list is about 101.7 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 101.7 KB.
+With Docbank and all optional tools, the full tool list is about 102.2 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 102.3 KB.
+
+Every tool that accepts an `agent` filter (`list_sessions`, `search_content`,
+`query_recall`, `list_recall`, `get_usage_summary`, `get_tool_usage`,
+`get_quality_signals`, `get_term_trends`, `get_activity_report`, and
+`compare_usage`) matches exact agent names and accepts a comma-separated list.
+Antigravity Desktop/IDE (`antigravity`) and CLI/ACP (`antigravity-cli`) are
+distinct agents with no implicit alias; pass `antigravity,antigravity-cli` to
+match both.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history

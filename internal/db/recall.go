@@ -1549,9 +1549,13 @@ func buildRecallEntryWhere(q RecallQuery, includeText bool) (string, []any) {
 		preds = append(preds, "git_branch = ?")
 		args = append(args, q.GitBranch)
 	}
-	if q.Agent != "" {
+	if agents := CSVFilterValues(q.Agent); len(agents) == 1 {
 		preds = append(preds, "agent = ?")
-		args = append(args, q.Agent)
+		args = append(args, agents[0])
+	} else if len(agents) > 1 {
+		placeholders, agentArgs := InPlaceholders(agents)
+		preds = append(preds, "agent IN "+placeholders)
+		args = append(args, agentArgs...)
 	}
 	if q.Type != "" {
 		preds = append(preds, "type = ?")

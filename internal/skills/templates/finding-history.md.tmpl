@@ -36,7 +36,7 @@ why the code exists; the repository is the authority for what it contains now.
    name has a client-specific prefix supplied by MCP registration; do not guess
    or hard-code that prefix. Do not invent a project filter from a display name
    or directory; apply one only when the exact archived project identifier is
-   known.
+   known.{{if .DirectMCP}} When filtering by `agent`, pass an exact agent name or a comma-separated list (for example, `antigravity` covers Antigravity Desktop/IDE and `antigravity-cli` covers CLI/ACP; use `antigravity,antigravity-cli` to match both).{{end}}
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions{{if .DirectMCP}}, using
    the hit ordinal as `around`{{end}}. Search snippets and
