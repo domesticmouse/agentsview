@@ -63,26 +63,30 @@ entrypoints `[runner.go:Runner]`, `[run_request.go:Runner.Run]`, `[job.go:Job]`.
   rejects `date >= localDate` with `ErrIncompleteDate` unless `opts.DryRun` is
   true; `Run` delegates to `CheckRunDate`/`CheckDateFormat`
   (`timeutil.IsValidDate`) and rejects `date > latestCompleteDate` with
-  `ErrInvalidRunDate`; `addDays` panics on malformed dates
-  `[runner.go:Runner.buildDate]`, `[run_request.go:Runner.Run]`,
-  `[run_request.go:CheckRunDate]`, `[run_request.go:CheckDateFormat]`,
-  `[dates.go:addDays]`.
+  `ErrInvalidRunDate` even when `req.DryRun` is true; `addDays` panics on
+  malformed dates `[runner.go:Runner.buildDate]`,
+  `[run_request.go:Runner.Run]`, `[run_request.go:CheckRunDate]`,
+  `[run_request.go:CheckDateFormat]`, `[dates.go:addDays]`.
 - Digest immutability & revisions: when
   `existing != nil && !opts.Rebuild && !opts.DryRun`, `buildDate` returns the
   stored snapshot; writes use revision `1` or `existing.Revision + 1`;
   `Rerender` no-ops when rendered Markdown and summary JSON are byte-identical
   `[runner.go:Runner.buildDate]`, `[runner.go:Runner.Rerender]`.
 - Dry-run & per-session review behavior: `Run` forces
-  `Rebuild: req.Rebuild || req.DryRun`; `DryRun` skips date-completeness
-  checks, stale-subject errors, `ReviewSession` execution, and DB persistence
-  while populating `Report.Pending` with the count of skipped/stale/newer
-  subjects. When `ReviewSession` is non-nil (and `!DryRun`), `Run` and
-  `catchUp` call `reviewDate` under `exclusive` per session
+  `Rebuild: req.Rebuild || req.DryRun` and still rejects
+  `date > latestCompleteDate` via `CheckRunDate` (`ErrInvalidRunDate`) when
+  `req.DryRun` is true; `BuildDate` skips its `ErrIncompleteDate` completeness
+  check, stale-subject errors, and DB persistence when `opts.DryRun` is true
+  while populating `Report.Pending` from `reviewable` (`stale + newer`, or
+  `stale` when `newer == 0`, omitting skipped subjects without counting them),
+  and `Run` skips `ReviewSession` execution when `req.DryRun` is true. When
+  `ReviewSession` is non-nil (and `!DryRun`), `Run` and `catchUp` call
+  `reviewDate` under `exclusive` per session
   (`!friction.RulesVersionCurrent(s.RulesVersion)`) before building, and
   `catchUp` returns joined `ErrStaleSubjects` errors after later dates instead
   of only logging/deferring `[run_request.go:Runner.Run]`,
-  `[runner.go:Runner.buildDate]`, `[runner.go:Runner.reviewDate]`,
-  `[runner.go:Runner.catchUp]`.
+  `[runner.go:Runner.buildDate]`, `[runner.go:Runner.reviewable]`,
+  `[runner.go:Runner.reviewDate]`, `[runner.go:Runner.catchUp]`.
 - Subject staleness & ordering: subjects are sorted stably by
   `(Machine, FilePath, SubjectID)`; `reviewable` omits skipped subjects
   (`friction.SkippedRulesVersion`, or `":skipped"`/`""` when `ReadOnly`) and

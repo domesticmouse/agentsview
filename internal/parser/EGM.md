@@ -914,7 +914,8 @@ Subdirectories: None.
 - **Database Drivers & SQLite Reads (`database/sql`,
   `github.com/mattn/go-sqlite3`)**:
     - Blank-imports `github.com/mattn/go-sqlite3` (`[antigravity.go:_]`,
-      `[hermes.go:_]`, `[openclaw_sqlite.go:_]`, `[shelley.go:_]`,
+      `[cursor_attribution.go:_]`, `[cursor_ide.go:_]`, `[hermes.go:_]`,
+      `[omnigent.go:_]`, `[openclaw_sqlite.go:_]`, `[shelley.go:_]`,
       `[windsurf_provider.go:_]`, `[zed.go:_]`).
     - Opens read-only SQLite connections via `[sqlite_dsn.go:openSQLiteReadOnly]`
       across Antigravity, CodeBuddy CBC (`codebuddy.db`), Codex retry logs
@@ -1009,7 +1010,8 @@ Subdirectories: None.
       `[junie_provider.go:junieIndexCache]`,
       `[kiro_provider.go:kiroChangedPlanCache]`,
       `[opencode.go:openCodeProjectsCache]`,
-      `[opencode_v2.go:openCodeSessionSchemaCache]`,
+      `[opencode.go:openCodeSessionSchemaCache]`,
+      `[opencode.go:openCodeSessionSchemaCacheMu]`,
       `[opencode_provider.go:openCodeFormatSourceIndex]`,
       `[project.go:autofsProbes]`, `[s3_provider.go:s3ProviderCache]`,
       `[skill_inference.go:skillNameByPath]`,

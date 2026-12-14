@@ -60,7 +60,7 @@ live memory E2E verification, and QwenPaw fixture generation.
     - `[test-postgres-shards.sh:cleanup]` Sources
       `[lib/go-toolchain.sh:agentsview_use_go_toolchain]` at startup, shards
       `go tool gotestsum` targets across `N` parallel processes sharing
-      `TEST_PG_URL`, and merges JSON/rerun reports into `gotestsum/`.
+      `TEST_PG_URL`, and merges shard JSON into `gotestsum/$suite.json`.
     - `[test-service-compose.sh:service]` Starts a leased `postgres` or
       `clickhouse` container via Docker Compose and `exec`s the given command
       with `TEST_PG_URL` / `TEST_CLICKHOUSE_URL` overrides.

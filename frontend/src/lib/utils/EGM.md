@@ -210,11 +210,15 @@ checks, and async coordination (`LatestRead`, `LiveQuery`, `LRUCache`).
 - **Tool display, params & fingerprinting**: `[tool-params.ts:INTERNAL_PARAMS]`
   excludes `"agent__intent"` and `"_i"`, and `[tool-params.ts:MAX_DIFF_LINES]`
   caps fallback lines at `200`; `[tool-summary.ts:MAX]` caps summaries at
-  `100` chars; `[toolDisplay.ts:toolResultImageSources]` accepts only base64
-  inline data URIs (`png`/`jpeg`/`webp`/`gif` with length `% 4 === 0`) and
-  `"asset://"` `agentsview_image` blocks (`version === 1`), falling back to
-  raw text on malformed arrays;
-  `[tool-call-fingerprint.ts:toolCallFingerprint]` and
+  `100` chars; `[toolDisplay.ts:toolResultImageSources]` extracts `string[]`
+  (`[]` on malformed JSON or non-arrays) from base64 inline data URIs
+  (`png`/`jpeg`/`webp`/`gif` with length `% 4 === 0`) and `"asset://"`
+  `image_ref` on `agentsview_image` blocks (without checking `version`), while
+  `[toolDisplay.ts:displayToolResult]`,
+  `[toolDisplay.ts:displayFormattedToolResult]`, and
+  `[toolDisplay.ts:displayToolResultPreview]` check `version === 1` on
+  `agentsview_image` blocks and fall back to raw text on malformed or
+  unrecognized arrays; `[tool-call-fingerprint.ts:toolCallFingerprint]` and
   `[documentTitle.ts:documentTitle]` use 32-bit FNV-1a (`0x811c9dc5`,
   `0x01000193`) matching backend `ToolCallRow.Fingerprint` and avoiding raw
   `sessionId` in document titles.

@@ -218,11 +218,28 @@ parse-drift auditing (`ParseDiff`).
   `[watcher.go:watchEventSink.RetainAuthoritative]`), `MergeExtraDirectories`
   (`[watch_backend.go:MergeExtraDirectories]`), `MergeWatchDepth`
   (`[watch_backend.go:MergeWatchDepth]`), `(*Watcher).RegisterRoots`
-  (`[watch_backend.go:Watcher.RegisterRoots]`), `WatchBatchPromotionReason`
-  (`[watch_batch_accumulator.go:WatchBatchPromotionReason]`),
+  (`[watch_backend.go:Watcher.RegisterRoots]`), `(*Watcher).SetRootAgents`
+  (`[watcher.go:Watcher.SetRootAgents]`), `(*Watcher).WatchRecursive`
+  (`[watcher.go:Watcher.WatchRecursive]`), `(*Watcher).WatchRecursiveBudgeted`
+  (`[watcher.go:Watcher.WatchRecursiveBudgeted]`), `(*Watcher).WatchShallow`
+  (`[watcher.go:Watcher.WatchShallow]`), `(*Watcher).Start`
+  (`[watcher.go:Watcher.Start]`), `(*Watcher).StartCollecting`
+  (`[watcher.go:Watcher.StartCollecting]`), `(*Watcher).QueueRetryBatch`
+  (`[watcher.go:Watcher.QueueRetryBatch]`), `(*Watcher).OpenDispatch`
+  (`[watcher.go:Watcher.OpenDispatch]`), `(*Watcher).PauseDispatch`
+  (`[watcher.go:Watcher.PauseDispatch]`), `(*Watcher).FlushPending`
+  (`[watcher.go:Watcher.FlushPending]`), `(*Watcher).FlushPendingAndRetry`
+  (`[watcher.go:Watcher.FlushPendingAndRetry]`), `(*Watcher).Stop`
+  (`[watcher.go:Watcher.Stop]`), `WatchBatchPromotionReason`
+  (`[watch_batch_accumulator.go:WatchBatchPromotionReason]`,
+  `[watch_batch_accumulator.go:WatchBatchPromotionEntryLimit]`,
+  `[watch_batch_accumulator.go:WatchBatchPromotionByteLimit]`),
   `WatchRecoveryScope` (`[watch_batch_accumulator.go:WatchRecoveryScope]`),
   `WatchBatchAccumulator`
-  (`[watch_batch_accumulator.go:WatchBatchAccumulator]`),
+  (`[watch_batch_accumulator.go:WatchBatchAccumulator]`,
+  `[watch_batch_accumulator.go:WatchBatchAccumulator.Add]`,
+  `[watch_batch_accumulator.go:WatchBatchAccumulator.Take]`,
+  `[watch_batch_accumulator.go:WatchBatchAccumulator.Empty]`),
   `NewWatchBatchAccumulator`
   (`[watch_batch_accumulator.go:NewWatchBatchAccumulator]`),
   `WatchBatchSyncer` (`[watch_batch_sync.go:WatchBatchSyncer]`),
@@ -231,9 +248,17 @@ parse-drift auditing (`ParseDiff`).
   `(*Engine).SyncWatchBatchThenRun`
   (`[watch_batch_sync.go:Engine.SyncWatchBatchThenRun]`), `LiveInterval`
   (`[interval_override.go:LiveInterval]`), `IntervalOverride`
-  (`[interval_override.go:IntervalOverride]`).
+  (`[interval_override.go:IntervalOverride]`,
+  `[interval_override.go:IntervalOverride.Hold]`,
+  `[interval_override.go:IntervalOverride.Value]`,
+  `[interval_override.go:IntervalOverride.Current]`).
 - Live activity polling: `LiveActivityPoller`
-  (`[live_activity.go:LiveActivityPoller]`), `NewLiveActivityPoller`
+  (`[live_activity.go:LiveActivityPoller]`,
+  `[live_activity.go:LiveActivityPoller.SetRecentLookup]`,
+  `[live_activity.go:LiveActivityPoller.PollOnce]`,
+  `[live_activity.go:LiveActivityPoller.SetGap]`,
+  `[live_activity.go:LiveActivityPoller.PollNow]`,
+  `[live_activity.go:LiveActivityPoller.Run]`), `NewLiveActivityPoller`
   (`[live_activity.go:NewLiveActivityPoller]`), `DBLiveActivityLookup`
   (`[live_activity.go:DBLiveActivityLookup]`), `DBRecentSessionLookup`
   (`[live_activity.go:DBRecentSessionLookup]`), `LiveActivitySource`
@@ -325,19 +350,33 @@ parse-drift auditing (`ParseDiff`).
   (`[staging_space_other.go:stagingDirFreeBytes]`,
   `[staging_space_unix.go:stagingDirFreeBytes]`,
   `[staging_space_windows.go:stagingDirFreeBytes]`).
-- Progress, stats, and parse-diff auditing: `Phase` (`[progress.go:Phase]`),
-  `Progress` (`[progress.go:Progress]`), `ProgressFunc`
-  (`[progress.go:ProgressFunc]`), `SyncResult` (`[progress.go:SyncResult]`),
-  `SyncStats` (`[progress.go:SyncStats]`,
+- Progress, stats, and parse-diff auditing: `Phase` (`[progress.go:Phase]`,
+  `[progress.go:PhaseIdle]`, `[progress.go:PhaseOpeningDatabase]`,
+  `[progress.go:PhaseDiscovering]`, `[progress.go:PhasePreparingResync]`,
+  `[progress.go:PhaseSyncing]`, `[progress.go:PhaseFinalizing]`,
+  `[progress.go:PhaseCopyingMetadata]`, `[progress.go:PhaseCopyingOrphans]`,
+  `[progress.go:PhaseReclassifying]`, `[progress.go:PhaseRebuildingSearch]`,
+  `[progress.go:PhaseSwappingDatabase]`, `[progress.go:PhaseDone]`),
+  `Progress` (`[progress.go:Progress]`, `[progress.go:Progress.Percent]`),
+  `ProgressFunc` (`[progress.go:ProgressFunc]`), `SyncResult`
+  (`[progress.go:SyncResult]`), `SyncStats` (`[progress.go:SyncStats]`,
   `[engine.go:SyncStats.AuthoritativeDiscoveryComplete]`,
+  `[engine.go:SyncStats.ProcessingComplete]`,
   `[engine.go:SyncStats.ProcessingCompleteOrRetrying]`,
+  `[progress.go:SyncStats.ChangedArchive]`,
   `[progress.go:SyncStats.PlaceholdersDeleted]`,
   `[progress.go:SyncStats.SetPlaceholdersDeleted]`,
   `[progress.go:SyncStats.OnlyFileFailures]`,
+  `[progress.go:SyncStats.AbortCause]`,
+  `[progress.go:SyncStats.IncompleteCause]`,
+  `[progress.go:SyncStats.DeferredRetryBatch]`,
+  `[progress.go:SyncStats.SetDeferredRetryBatch]`,
   `[progress.go:SyncStats.FileRetryBatch]`,
-  `[progress.go:SyncStats.SetFileRetryBatch]`), `AnomalyStats`
+  `[progress.go:SyncStats.SetFileRetryBatch]`,
+  `[rebuild_contributor.go:SyncStats.Merge]`), `AnomalyStats`
   (`[progress.go:AnomalyStats]`), `SanitizeStats`
-  (`[progress.go:SanitizeStats]`), `PhaseStats` (`[profile.go:PhaseStats]`),
+  (`[progress.go:SanitizeStats]`), `PhaseStats` (`[profile.go:PhaseStats]`,
+  `[profile.go:PhaseStats.Reset]`, `[profile.go:PhaseStats.Log]`),
   `(*Engine).LastSync` (`[engine.go:Engine.LastSync]`),
   `(*Engine).LastSyncStats` (`[engine.go:Engine.LastSyncStats]`),
   `(*Engine).LastSyncStartedAt` (`[engine.go:Engine.LastSyncStartedAt]`),
@@ -349,14 +388,52 @@ parse-drift auditing (`ParseDiff`).
   (`[parsediff.go:ParseDiffOptions]`), `NewDiffEngine`
   (`[parsediff.go:NewDiffEngine]`), `(*Engine).ParseDiff`
   (`[parsediff.go:Engine.ParseDiff]`), `DiffClass`
-  (`[parsediff_report.go:DiffClass]`), `FieldDiff`
-  (`[parsediff_report.go:FieldDiff]`), `FieldForkedFromSessionID`
-  (`[parsediff_report.go:FieldForkedFromSessionID]`,
+  (`[parsediff_report.go:DiffClass]`, `[parsediff_report.go:DiffIdentical]`,
+  `[parsediff_report.go:DiffChanged]`,
+  `[parsediff_report.go:DiffPendingResync]`,
+  `[parsediff_report.go:DiffNewOnDisk]`,
+  `[parsediff_report.go:DiffParseError]`, `[parsediff_report.go:DiffExcluded]`,
+  `[parsediff_report.go:DiffNeedsRetry]`, `[parsediff_report.go:DiffSkipped]`,
+  `[parsediff_report.go:DiffRaced]`,
+  `[parsediff_report.go:DiffIncrementalSkew]`), `FieldDiff`
+  (`[parsediff_report.go:FieldDiff]`,
+  `[parsediff_report.go:FieldMessageCount]`,
+  `[parsediff_report.go:FieldUserMessageCount]`,
+  `[parsediff_report.go:FieldFirstMessage]`,
+  `[parsediff_report.go:FieldSessionName]`,
+  `[parsediff_report.go:FieldStartedAt]`, `[parsediff_report.go:FieldEndedAt]`,
+  `[parsediff_report.go:FieldModels]`,
+  `[parsediff_report.go:FieldTotalOutputTokens]`,
+  `[parsediff_report.go:FieldPeakContextTokens]`,
+  `[parsediff_report.go:FieldMessageTokens]`,
+  `[parsediff_report.go:FieldMessageContent]`,
+  `[parsediff_report.go:FieldMessageMetadata]`,
+  `[parsediff_report.go:FieldToolCalls]`,
+  `[parsediff_report.go:FieldUsageEventCount]`,
+  `[parsediff_report.go:FieldUsageEventTotals]`,
+  `[parsediff_report.go:FieldTerminationStatus]`,
+  `[parsediff_report.go:FieldAgentLabel]`,
+  `[parsediff_report.go:FieldEntrypoint]`,
+  `[parsediff_report.go:FieldSessionKind]`, `[parsediff_report.go:FieldCwd]`,
+  `[parsediff_report.go:FieldGitBranch]`,
+  `[parsediff_report.go:FieldPRLinks]`,
+  `[parsediff_report.go:FieldParentSessionID]`,
+  `[parsediff_report.go:FieldRelationshipType]`,
+  `[parsediff_report.go:FieldSourceSessionID]`,
+  `[parsediff_report.go:FieldForkedFromSessionID]`,
+  `[parsediff_report.go:FieldSourceVersion]`,
+  `[parsediff_report.go:FieldTranscriptFidelity]`,
+  `[parsediff_report.go:FieldGroupKey]`,
+  `[parsediff_report.go:FieldParserMalformedLines]`,
+  `[parsediff_report.go:FieldIsTruncated]`,
+  `[parsediff_report.go:FieldPresence]`,
   `[parsediff_compare.go:compareSessionFields]`), `SessionDiff`
   (`[parsediff_report.go:SessionDiff]`), `ParseDiffTotals`
   (`[parsediff_report.go:ParseDiffTotals]`), `ParseDiffReport`
-  (`[parsediff_report.go:ParseDiffReport]`), `compareStoredSession`
-  (`[parsediff_compare.go:Engine.compareStoredSession]`),
+  (`[parsediff_report.go:ParseDiffReport]`,
+  `[parsediff_report.go:ParseDiffReport.HasFailures]`,
+  `[parsediff_report.go:ParseDiffReport.VacuousResync]`),
+  `compareStoredSession` (`[parsediff_compare.go:Engine.compareStoredSession]`),
   `classifyParseDiffSession`
   (`[parsediff_compare.go:classifyParseDiffSession]`).
 - Subdirectories:
@@ -384,12 +461,20 @@ parse-drift auditing (`ParseDiff`).
   `[pass_handoff.go:Engine.passTurnAfter]`, `[pass_gate.go:passGate.admit]`,
   `[sync_lock.go:syncLockWaiter]`, `[sync_lock.go:engineSyncLock.yieldLive]`).
   When secondary live callbacks saturate (`liveBusy >= maxLivePathHandoffs`),
-  `Watcher` gates pending independent paths through
+  `Watcher.loop` gates pending independent paths through
   `watchEventSink.releaseLive` / `revokeLive` so `drainLivePaths` drains them
-  in place via `takeReleasedPaths` (`[watcher.go:Watcher.run]`,
+  in place via `takeReleasedPaths`, while `FlushPending` /
+  `FlushPendingAndRetry` (`Watcher.flush`) split non-overlapping independent
+  paths via `splitFlushPaths` and hand them off through
+  `watchEventSink.offerFlushLive` (consumed first by `drainLivePaths` via
+  `takeFlushLive`, or reclaimed by `Watcher.loop` via `takeFlushLive` when the
+  primary callback finishes before draining) (`[watcher.go:Watcher.loop]`,
+  `[watcher.go:Watcher.flush]`, `[watcher.go:splitFlushPaths]`,
   `[watcher.go:watchEventSink.releaseLive]`,
   `[watcher.go:watchEventSink.revokeLive]`,
   `[watcher.go:watchEventSink.takeReleasedPaths]`,
+  `[watcher.go:watchEventSink.offerFlushLive]`,
+  `[watcher.go:watchEventSink.takeFlushLive]`,
   `[live_inbox.go:Engine.drainLivePaths]`). Across yields and in-place live
   drains, `syncOperation` transfers diagnostic lock ownership via
   `beforeYield` / `afterYield` and isolates nested work via `detach` /

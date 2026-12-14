@@ -20,8 +20,10 @@ specialized disk-backed caching with background sweeping for activity reports
       `(group *Flights[T]) CancelHeld()` `[flights.go:NoHold]`,
       `[flights.go:Flights]`, `[flights.go:Flights.Do]`,
       `[flights.go:Flights.CancelHeld]`
-    - `DefaultMaxBytes = 64 << 20`, `Memo[T any]`, `MemoSnapshot[T any]`, `Get`,
-      `Put`, `DeleteSlots`, `Snapshot` `[memo.go:DefaultMaxBytes]`,
+    - `DefaultMaxBytes = 64 << 20`, `Memo[T any]` (optional `Limit int`,
+      `Size func(T) int64`, `MaxBytes int64`,
+      `Shrink func(rows []T, size int64) ([]T, int64)`), `MemoSnapshot[T any]`,
+      `Get`, `Put`, `DeleteSlots`, `Snapshot` `[memo.go:DefaultMaxBytes]`,
       `[memo.go:Memo]`
     - `Reads[T any]` (optional `Size func(T) int64`,
       `Hold func() (release func(), ok bool)`), `Get`, `Put`, `Do`, `DoChecked`,
@@ -52,13 +54,16 @@ specialized disk-backed caching with background sweeping for activity reports
   cancels the shared build context when `flight.waiters == 0`
   `[flights.go:Flights.Do]`, `[flights.go:Flights.release]`,
   `[flights.go:NoHold]`, `[flights.go:Flights.CancelHeld]`.
-- Memo & Reads bounds: `Memo` ignores `slot == ""`, caps slots at
-  `cmp.Or(Limit, 64)` and bytes at `cmp.Or(MaxBytes, DefaultMaxBytes)`
-  (evicting or shrinking oldest-written entries first); `Reads.init` treats
-  `Reads.Size` as an optional override (set before the first call) and
-  defaults to checking `interface{ Bytes() int64 }` before falling back to
-  `JSONBytes`, which returns `DefaultMaxBytes + 1` on marshal error
-  `[memo.go:Memo.Put]`, `[reads.go:Reads.init]`, `[reads.go:JSONBytes]`.
+- Memo & Reads bounds: `Memo` ignores `slot == ""` and caps slots at
+  `cmp.Or(Limit, 64)`; only when `Memo.Size != nil` does `Memo.Put` cap bytes
+  at `cmp.Or(MaxBytes, DefaultMaxBytes)`, first shrinking oversized incoming
+  `rows` via `Shrink` (if non-nil) and dropping them if still over the cap,
+  then shrinking retained entries oldest-written first via `Shrink` before
+  evicting oldest-written entries; `Reads.init` treats `Reads.Size` as an
+  optional override (set before the first call) and defaults to checking
+  `interface{ Bytes() int64 }` before falling back to `JSONBytes`, which
+  returns `DefaultMaxBytes + 1` on marshal error `[memo.go:Memo.Put]`,
+  `[reads.go:Reads.init]`, `[reads.go:JSONBytes]`.
 - Gob codec bounds: `EncodeRows` rejects payloads whose cumulative
   `size(row) > limit`; `DecodeRows` rejects negative counts, truncated
   streams, and trailing unread bytes `[codec.go:EncodeRows]`,

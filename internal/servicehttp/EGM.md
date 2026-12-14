@@ -71,24 +71,41 @@ parameter validation, SSE stream decoding, and HTTP-to-domain error translation.
   `ScanSecrets`, `UpdateSessionLabels`, `SetSessionParent`,
   `AppendDiagnostic`) reject locally with `db.ErrReadOnly` when `b.readOnly`
   is true; HTTP `501` maps to `db.ErrReadOnly` on `Sync` (which also maps
-  `403` to `db.ErrReadOnly` and `409` with
-  `code == service.SessionNotFoundCode` to `service.ErrSessionNotFound`),
-  `Stats`, `UsageSummary`, `UsagePairwiseComparison`, `ListRecallEntries`,
-  `GetRecallEntry`, non-semantic `QueryRecallEntries` (and vector/hybrid when
-  error message is `"not available in remote mode"`), `ImportRecallEntries`,
-  `ScanSecrets`, `UpdateSessionLabels`, `SetSessionParent`, and `Friction*`
+  `403` to `db.ErrReadOnly`), `Stats`, `UsageSummary`,
+  `UsagePairwiseComparison`, `ListRecallEntries`, `GetRecallEntry`, non-semantic
+  `QueryRecallEntries` (and vector/hybrid when error message is
+  `"not available in remote mode"`), `ImportRecallEntries`, `ScanSecrets`,
+  `UpdateSessionLabels`, `SetSessionParent`, and `Friction*`
   (`frictionError`), whereas `Search` maps `501` to
   `service.ErrSearchUnavailable`, `Messages` maps `501` to
   `service.ErrRevisionBoundReadUnavailable`, `SearchContent` and semantic
   `QueryRecallEntries` map `501` to `service.ErrSemanticUnavailable` (via
   `wrapSemanticUnavailable`), `QueryRecallEntries` maps HTTP `503` in
   vector/hybrid mode to `db.ErrSemanticTransient` (via
-  `wrapSemanticTransient`), `MemoryStatus` maps both `404` and `501` to
-  `service.UnsupportedMemoryStatus`, `FileReferences` maps HTTP `404` to
-  `service.ErrSessionNotFound`, and remaining methods propagate
-  `serviceResponseError` directly `[http.go:Sync]`, `[http.go:MemoryStatus]`,
-  `[http.go:SearchContent]`, `[http.go:QueryRecallEntries]`,
-  `[http.go:wrapSemanticTransient]`, `[file_references.go:FileReferences]`,
+  `wrapSemanticTransient`), and `MemoryStatus` maps both `404` and `501` to
+  `service.UnsupportedMemoryStatus`; on HTTP `409`, `Sync` maps
+  `code == service.SessionRefreshNotStartedCode` to
+  `sessionRefreshNotStartedError` (`sync.ErrSessionRefreshNotStarted`) and
+  `code == service.SessionNotFoundCode` to `service.ErrSessionNotFound`,
+  `Messages` maps bodies containing `"source_changed"` to
+  `service.ErrSourceChanged`, and `ListRecallEntries` maps `409` to
+  `service.ErrStaleRecallPagination`; on HTTP `404` (`errHTTPNotFound`),
+  `Get`, `SessionUsage`, and `GetRecallEntry` return `(nil, nil)`,
+  `FindSessionIDsByRawSuffix` maps `404` (and `*apiVersionError`) to
+  `service.ErrRawLookupUnsupported`, `FileReferences` maps `404` to
+  `service.ErrSessionNotFound`, `Friction*` (`frictionError`) maps `404` to
+  `service.ErrFrictionDigestNotFound`, and `AppendDiagnostic` wraps `404` with
+  `"diagnostic writes are unavailable: %w"`; `Watch` bypasses
+  `serviceResponseError` and maps `*runtime.ClientAPIError` `404` to
+  `"watch: session not found: <id>"` and non-`404` statuses to
+  `"watch: HTTP <status>"`; and remaining methods propagate
+  `serviceResponseError` directly `[http.go:Get]`,
+  `[http.go:FindSessionIDsByRawSuffix]`, `[http.go:Messages]`,
+  `[http.go:Sync]`, `[http.go:Watch]`, `[http.go:MemoryStatus]`,
+  `[http.go:SearchContent]`, `[http.go:SessionUsage]`,
+  `[http.go:ListRecallEntries]`, `[http.go:GetRecallEntry]`,
+  `[http.go:QueryRecallEntries]`, `[http.go:wrapSemanticTransient]`,
+  `[file_references.go:FileReferences]`,
   `[annotations.go:UpdateSessionLabels]`, `[diagnostics.go:AppendDiagnostic]`,
   `[friction.go:FrictionDigest]`.
 - Path parameters are `url.PathEscape`d, `encodeSessionIDs` rejects session IDs

@@ -93,8 +93,10 @@ with a `BroadcastChannel` + Web Locks fallback (`LiveBroadcast`).
 - `[browserHost.ts:getBrowserHost]`: Returns `undefined` unless
   `window.__TAURI__` is defined.
 - `[activity-report.ts:fetchActivityReport]`: Requests
-  `Accept: text/event-stream, application/json` and requires a `"report"` SSE
-  event (failing on `"error"` events or early EOF).
+  `Accept: text/event-stream, application/json`; when the response
+  `Content-Type` includes `"text/event-stream"`, consumes SSE events requiring
+  a `"report"` event (failing on `"error"` events or early EOF), and otherwise
+  falls back to `(await res.json()) as Report`.
 - `[client.ts:consumeEvents]`: Requires non-null `response.body`, flushes
   trailing decoder buffer on EOF, stops once `dispatch` returns
   non-`undefined`, throws `Error(missingResult)` if `result === undefined`,

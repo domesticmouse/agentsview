@@ -276,9 +276,12 @@ remote-sync, vector-embedding, and recall-extraction workflows.
 - `[capture.go:newCaptureCommand]` Producer wrapper commands (`capture run`,
   `capture report`).
 - `[cli.go:newImportCommand]` / `[import.go:importSessions]` /
-  `[import_chrome.go:syncChrome]` / `[chrome.go:newChromeCommand]` /
-  `[chrome.go:newChromeHostCommand]` / `[chrome_unix.go:registerChromeHost]`
-  Archive imports (`claude-ai`, `chatgpt`, `gemini-apps`) and Chrome
+  `[import_chrome.go:syncChrome]` / `[import_chrome.go:browserSyncNames]` /
+  `[chrome.go:newChromeCommand]` / `[chrome.go:newChromeHostCommand]` /
+  `[chrome_unix.go:registerChromeHost]` File archive imports (`claude-ai`,
+  `chatgpt`, `gemini-apps`), Chrome `--sync` across
+  `importer.BrowserPlatforms()` (`claude-ai`, `chatgpt`, `gemini-apps`,
+  `grok-web`, with `grok-web` restricted to `--sync`), and Chrome
   native-messaging setup/relay.
 
 ### Embeddings, Recall, Friction, Insights, Kata, MCP, Secrets, and Replicas
@@ -334,8 +337,8 @@ remote-sync, vector-embedding, and recall-extraction workflows.
 - `[backends.go:replicaBackends]` / `[replica_cmd.go:newReplicaCommand]` /
   `[replica.go:runReplicaPush]` / `[replica.go:runReplicaStatus]` /
   `[replica.go:runReplicaServe]` / `[replica_watch.go:runReplicaPushWatch]` /
-  `[cli.go:newPGCommand]` / `[pg.go:pgReplica]` /
-  `[pg_raw_derive.go:prepareHostedPGServe]` /
+  `[cli.go:newPGCommand]` / `[cli.go:newClickHouseCommand]` /
+  `[pg.go:pgReplica]` / `[pg_raw_derive.go:prepareHostedPGServe]` /
   `[pg_raw_derive.go:newPGHostedProvisionCommand]` /
   `[pg_raw_derive.go:newPGRawReparseCommand]` /
   `[pg_raw_parity.go:newPGRawParityCommand]` /
@@ -343,11 +346,15 @@ remote-sync, vector-embedding, and recall-extraction workflows.
   `[pg_tool_search.go:newPGToolSearchIndexCommand]` /
   `[pg_hosted_embeddings.go:prepareHostedEmbeddings]` /
   `[pg_service.go:newPGServiceCommand]` /
-  `[pg_service_manager.go:newServiceManager]` PostgreSQL and ClickHouse
-  replica push, watch, read-only serve, hosted tenant provisioning
-  (`hosted-provision`), raw reparse (`raw-reparse`),
-  derivation/parity/embeddings, and `launchd`/`systemd` service management
-  (`[pg_service_manager.go:serviceKind]`,
+  `[pg_service.go:newClickHouseServiceCommand]` /
+  `[pg_service_manager.go:newServiceManager]` PostgreSQL (`pg` / `replica pg`)
+  and ClickHouse (`clickhouse` / `replica clickhouse`) replica push, watch,
+  read-only serve, hosted tenant provisioning (`hosted-provision`), raw
+  reparse (`raw-reparse`), derivation/parity/embeddings, and
+  `launchd`/`systemd` service management (`replica pg service` /
+  `replica clickhouse service` over `[pg_service_manager.go:serviceKind]`,
+  `[pg_service_manager.go:pgServiceKind]`,
+  `[pg_service_manager.go:clickHouseServiceKind]`,
   `[pg_service_manager.go:serviceManager]`,
   `[pg_service_manager.go:buildServiceSpec]`).
 - `[archive_write_backend.go:archiveWriteBackend]` /

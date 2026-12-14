@@ -17,9 +17,11 @@ transport security rules.
 - Core Config & Loaders (`config.go`, `capture.go`, `hosted_raw.go`,
   `remote.go`):
     - `type Config struct` (including `T3StateDB`, `MarshalJSONTo`,
-      `UnmarshalJSONFrom`), `func Default() (Config, error)`,
-      `func ResolveDataDir() (string, error)` `[config.go:Config]`,
-      `[config.go:Default]`, `[config.go:ResolveDataDir]`
+      `UnmarshalJSONFrom`, `BackgroundSyncFloor`, `ResolvedChartPalette`),
+      `func Default() (Config, error)`, `func ResolveDataDir() (string, error)`
+      `[config.go:Config]`, `[config.go:Config.BackgroundSyncFloor]`,
+      `[config.go:Config.ResolvedChartPalette]`, `[config.go:Default]`,
+      `[config.go:ResolveDataDir]`
     - `func Load(fs *flag.FlagSet) (Config, error)`,
       `func LoadPFlags(fs *pflag.FlagSet) (Config, error)`,
       `func LoadPFlagsFor(fs *pflag.FlagSet, scope ValidationScope) (Config, error)`
@@ -132,15 +134,19 @@ transport security rules.
       `[meta_harnesses.go:MetaHarnessEnvVars]`,
       `[meta_harnesses.go:T3StateDBPath]`, `[meta_harnesses.go:T3CodeStateDB]`
     - `type ArchiveSource struct` (`Path`, `ValidateArchiveSources`),
-      `type RemoteTransport string`, `type RemoteHost struct` (`SSHDestination`,
+      `type RemoteTransport string` (`RemoteTransportHTTP`,
+      `RemoteTransportSSH`), `type RemoteHost struct` (`SSHDestination`,
       `ValidateRemoteHosts`, `ValidateAutomaticRemoteHosts`)
-      `[archive_sources.go:ArchiveSource]`, `[config.go:RemoteHost]`,
+      `[archive_sources.go:ArchiveSource]`, `[config.go:RemoteTransportHTTP]`,
+      `[config.go:RemoteTransportSSH]`, `[config.go:RemoteHost]`,
       `[config.go:Config.ValidateRemoteHosts]`,
       `[config.go:Config.ValidateAutomaticRemoteHosts]`
-    - `type ChatGPTConfig struct`, `type ChatGPTProject struct`,
-      `type ChatGPTConfigError struct`, `ValidChatGPTProjectID`,
-      `ValidChatGPTProjectName`, `DefaultChatGPTProjectName`,
-      `(*Config).UpdateChatGPT` `[chatgpt.go:ChatGPTConfig]`,
+    - `type ChatGPTConfig struct` (`SelectedProjects`),
+      `type ChatGPTProject struct`, `type ChatGPTConfigError struct`,
+      `ValidChatGPTProjectID`, `ValidChatGPTProjectName`,
+      `DefaultChatGPTProjectName`, `(*Config).UpdateChatGPT`
+      `[chatgpt.go:ChatGPTConfig]`,
+      `[chatgpt.go:ChatGPTConfig.SelectedProjects]`,
       `[chatgpt.go:Config.UpdateChatGPT]`
     - `type ClaudeAIConfig struct`, `type ClaudeAIConfigError struct`
       `[claude_ai.go:ClaudeAIConfig]`, `[claude_ai.go:ClaudeAIConfigError]`
@@ -164,60 +170,86 @@ transport security rules.
       `ResolveClickHouseTarget`, `ResolveClickHouseTargets`
       `[config.go:ClickHouseConfig]`,
       `[config.go:Config.ResolveClickHouseTarget]`
-    - `const DefaultRecallMaxRevisionLag = 256`, `type VectorConfig struct`,
-      `type VectorEmbeddingsConfig struct` (`BuiltinModel`),
-      `type VectorEmbeddingsServerConfig struct` (`FillShape`),
-      `type VectorEmbedConfig struct`, `var ErrInvalidVectorSetup`,
-      `IsOllamaDefaultPort`, `VectorSetupEmbeddings`,
-      `SaveVectorEmbeddingsServer`, `VectorEmbeddingsServerCandidate`,
-      `VectorExplicitlyDisabled`, `SharedVectorSetup`, `SaveVectorSetup`
-      `[config.go:VectorConfig]`,
+    - `const DefaultRecallMaxRevisionLag = 256`, `type VectorConfig struct`
+      (`Validate`, `ResolvedDBPath`), `type VectorEmbeddingsConfig struct`
+      (`BuiltinModel`, `ServerNames`, `ResolvedDefaultServer`, `Server`,
+      `EmbedModel`, `EmbedRoles`), `type VectorEmbeddingsServerConfig struct`
+      (`FillShape`, `EmbedDeployment`, `EmbedTransport`, `APIKey`),
+      `type VectorEmbedConfig struct` (`RunAfterSyncEnabled`),
+      `ParseBackstopInterval`, `var ErrInvalidVectorSetup`, `IsOllamaDefaultPort`,
+      `VectorSetupEmbeddings`, `SaveVectorEmbeddingsServer`,
+      `VectorEmbeddingsServerCandidate`, `VectorExplicitlyDisabled`,
+      `SharedVectorSetup`, `SaveVectorSetup` `[config.go:VectorConfig]`,
+      `[config.go:VectorConfig.Validate]`,
+      `[config.go:VectorConfig.ResolvedDBPath]`,
       `[config.go:VectorEmbeddingsConfig.BuiltinModel]`,
+      `[config.go:VectorEmbeddingsConfig.ServerNames]`,
+      `[config.go:VectorEmbeddingsConfig.ResolvedDefaultServer]`,
+      `[config.go:VectorEmbeddingsConfig.Server]`,
+      `[config.go:VectorEmbeddingsConfig.EmbedModel]`,
+      `[config.go:VectorEmbeddingsConfig.EmbedRoles]`,
       `[config.go:VectorEmbeddingsServerConfig.FillShape]`,
-      `[config.go:ErrInvalidVectorSetup]`, `[config.go:IsOllamaDefaultPort]`,
-      `[config.go:Config.SharedVectorSetup]`
+      `[config.go:VectorEmbeddingsServerConfig.EmbedDeployment]`,
+      `[config.go:VectorEmbeddingsServerConfig.EmbedTransport]`,
+      `[config.go:VectorEmbeddingsServerConfig.APIKey]`,
+      `[config.go:VectorEmbedConfig.RunAfterSyncEnabled]`,
+      `[config.go:ParseBackstopInterval]`, `[config.go:ErrInvalidVectorSetup]`,
+      `[config.go:IsOllamaDefaultPort]`, `[config.go:Config.SharedVectorSetup]`
     - `type RecallConfig struct`, `type RecallExtractConfig struct`
-      (`CandidateFindings`, `AllowCandidateFindings`),
-      `const RecallCandidateFindingsBlock = "block"`,
+      (`CandidateFindings`, `AllowCandidateFindings`, `ResolvedServer`,
+      `Validate`), `const RecallCandidateFindingsBlock = "block"`,
       `const RecallCandidateFindingsAllow = "allow"`,
-      `type RecallExtractServerConfig struct`,
+      `type RecallExtractServerConfig struct` (`APIKey`),
       `type RecallExtractPromptsConfig struct`,
       `type RecallExtractRequestConfig struct`, `RedactedEndpoint`,
       `DisplayEndpoint`, `ValidateExtractEndpoint`, `ValidateExtractTransport`,
       `var ErrInvalidRecallSetup`, `type RecallExtractSetup struct`,
       `func (c *Config) SaveRecallExtract(in RecallExtractSetup) error`
       `[recall.go:RecallConfig]`, `[recall.go:RecallExtractConfig]`,
+      `[recall.go:RecallExtractConfig.ResolvedServer]`,
+      `[recall.go:RecallExtractConfig.Validate]`,
+      `[recall.go:RecallExtractServerConfig.APIKey]`,
       `[recall.go:RecallCandidateFindingsBlock]`,
       `[recall.go:RecallExtractConfig.AllowCandidateFindings]`,
       `[recall.go:RedactedEndpoint]`, `[recall.go:DisplayEndpoint]`,
       `[recall.go:ValidateExtractEndpoint]`,
       `[recall.go:ValidateExtractTransport]`, `[recall.go:ErrInvalidRecallSetup]`,
       `[recall.go:RecallExtractSetup]`, `[recall.go:Config.SaveRecallExtract]`
-    - `type KataConfig struct` (`FileToken`, `Validate`),
-      `type IntegrationsConfig struct`, `type DocbankIntegration struct`
-      (`Configured`, `Enabled`, `APIKey`, `Validate`),
-      `type InsightsConfig struct` (`APIKey`, `Validate`), `InsightAgentNames`,
-      `ParseInsightAgent`, `type ImageTextConfig struct` (`Policy`, `Validate`)
-      `[kata.go:KataConfig]`, `[docbank.go:DocbankIntegration]`,
+    - `const DefaultKataProject`, `const DefaultKataActor`,
+      `const DefaultKataTimeout`, `type KataConfig struct` (`FileToken`,
+      `Validate`), `type IntegrationsConfig struct`,
+      `type DocbankIntegration struct` (`Configured`, `Enabled`, `APIKey`,
+      `Validate`), `const DefaultInsightAgent`, `type InsightsConfig struct`
+      (`APIKey`, `Validate`), `InsightAgentNames`, `ParseInsightAgent`,
+      `type ImageTextConfig struct` (`Policy`, `Validate`)
+      `[kata.go:DefaultKataProject]`, `[kata.go:DefaultKataActor]`,
+      `[kata.go:DefaultKataTimeout]`, `[kata.go:KataConfig]`,
+      `[docbank.go:DocbankIntegration]`, `[config.go:DefaultInsightAgent]`,
       `[config.go:InsightsConfig]`, `[image_text.go:ImageTextConfig]`
     - `type TerminalConfig struct`, `type ProxyConfig struct`,
-      `type AutomatedConfig struct`, `type FrictionConfig struct`,
-      `type FrictionKataConfig struct`, `type CustomModelRate struct`,
-      `PricingAliases`, `ResolveCursorAdminAPIKey` `[config.go:TerminalConfig]`,
-      `[config.go:ProxyConfig]`, `[config.go:FrictionConfig]`,
-      `[config.go:CustomModelRate]`,
+      `type AutomatedConfig struct`, `const DefaultFrictionBackfillDays`,
+      `const DefaultFrictionAutoFileMinSessions`, `type FrictionConfig struct`
+      (`Validate`), `type FrictionKataConfig struct` (`FileMinSessions`,
+      `FileKinds`), `type CustomModelRate struct`, `PricingAliases`,
+      `ResolveCursorAdminAPIKey` `[config.go:TerminalConfig]`,
+      `[config.go:ProxyConfig]`, `[config.go:DefaultFrictionBackfillDays]`,
+      `[config.go:DefaultFrictionAutoFileMinSessions]`,
+      `[config.go:FrictionConfig]`, `[config.go:FrictionConfig.Validate]`,
+      `[config.go:FrictionKataConfig.FileMinSessions]`,
+      `[config.go:FrictionKataConfig.FileKinds]`, `[config.go:CustomModelRate]`,
       `[config.go:Config.ResolveCursorAdminAPIKey]`
     - `const DeploymentModeServe = "serve"`,
       `const DeploymentModePGServe = "pg-serve"`, `DeploymentMode`,
       `(*Config).ApplyDeploymentAuth`, `(*Config).ApplyDeploymentEmbeddings`
       `[deployment.go:DeploymentMode]`,
-      `[config.go:Config.ApplyDeploymentAuth]`,
-      `[config.go:Config.ApplyDeploymentEmbeddings]`
+      `[deployment.go:Config.ApplyDeploymentAuth]`,
+      `[deployment.go:Config.ApplyDeploymentEmbeddings]`
 - UI & Storage Enums (`config.go`, `tool_result_images.go`, `zoom_level.go`,
   `zoomlevel_enumer.go`):
-    - `type ChartPalette string` (`ParseChartPalette`),
+    - `type ChartPalette string` (`DefaultChartPalette`, `ParseChartPalette`),
       `type ArchiveContent string` (`ParseArchiveContent`, `OmitsToolContent`,
-      `UsageOnly`) `[config.go:ChartPalette]`, `[config.go:ArchiveContent]`
+      `UsageOnly`) `[config.go:ChartPalette]`,
+      `[config.go:DefaultChartPalette]`, `[config.go:ArchiveContent]`
     - `type ToolResultImages string` (`ToolResultImagesKeep`,
       `ToolResultImagesDrop`, `ToolResultImagesOffload`,
       `ParseToolResultImages`) `[tool_result_images.go:ToolResultImages]`,

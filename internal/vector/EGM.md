@@ -12,10 +12,11 @@ snapshot exports for replica push, and external embedding API encoding.
 - `[build.go:CorpusFingerprintParam]`
   `const CorpusFingerprintParam = "corpus_fingerprint"` — Generation parameter
   key storing corpus scope fingerprint.
-- `[build.go:BuildOptions]` `[build.go:BuildProgress]` `[build.go:BuildResult]`
-  `[build.go:Index.Build]` `[build.go:Index.ActiveFullRebuildPending]` —
-  Orchestrates mirror refresh, vector fill, repair queue processing,
-  generation activation/retirement, and corpus revision stamping.
+- `[build.go:BuildOptions]` `[build.go:BuildOptions.EncodeBatchOptions]`
+  `[build.go:BuildProgress]` `[build.go:BuildResult]` `[build.go:Index.Build]`
+  `[build.go:Index.ActiveFullRebuildPending]` — Orchestrates mirror refresh,
+  vector fill, repair queue processing, generation activation/retirement, and
+  corpus revision stamping.
 - `[encoder.go:EncoderConfig]` `[encoder.go:NewEncoder]` — Configures and builds
   HTTP embedding `kitvec.EncodeFunc` clients with retry/rate-limit backoff.
 - `[eta.go:buildETAEstimator]` `[eta.go:buildETAEstimate]`
@@ -24,21 +25,35 @@ snapshot exports for replica push, and external embedding API encoding.
   `Manager`.
 - `[export.go:ExportChunk]` `[export.go:ExportDoc]` `[export.go:ActiveExport]`
   `[export.go:ErrExportNotReady]` `[export.go:Export]`
+  `[export.go:Export.Generation]` `[export.go:Export.Close]`
+  `[export.go:Export.SessionDocHashes]` `[export.go:Export.SessionDocs]`
   `[export.go:Index.BeginExport]` `[export.go:Index.ActiveExport]` —
   Snapshot-consistent vector export for `storage.VectorPushSource`.
-- `[index.go:IndexSpec]` `[index.go:MessageIndexSpec]`
-  `[index.go:RecallIndexSpec]` `[index.go:ErrMirrorVersionMismatch]`
-  `[index.go:ErrGenerationNotFound]` `[index.go:Index]`
-  `[index.go:Index.HasLiveModel]` `[index.go:GenerationInfo]` `[index.go:Open]`
-  `[index.go:OpenSpec]` `[index.go:StoreExists]` `[index.go:ChunkOverlap]`
-  `[index.go:RunMaxRunes]` — Opens/migrates `vectors.db` stores (`messages`
-  and `recall`) and manages generations.
+- `[index.go:IndexSpec]` `[index.go:IndexSpec.NormalizeIncludeAutomated]`
+  `[index.go:MessageIndexSpec]` `[index.go:RecallIndexSpec]`
+  `[index.go:ErrMirrorVersionMismatch]` `[index.go:ErrGenerationNotFound]`
+  `[index.go:Index]` `[index.go:Index.Close]`
+  `[index.go:Index.EnsureGeneration]` `[index.go:Index.RetireByID]`
+  `[index.go:Index.ActiveFingerprint]` `[index.go:Index.HasLiveModel]`
+  `[index.go:Index.BuildingFingerprint]` `[index.go:Index.Generations]`
+  `[index.go:Index.GenerationByID]` `[index.go:Index.MissingEmbeddedDocs]`
+  `[index.go:GenerationInfo]` `[index.go:Open]` `[index.go:OpenSpec]`
+  `[index.go:StoreExists]` `[index.go:ChunkOverlap]` `[index.go:RunMaxRunes]`
+  — Opens/migrates `vectors.db` stores (`messages` and `recall`) and manages
+  generations.
 - `[manager.go:ErrBuildRunning]` `[manager.go:ErrGenerationRefused]`
   `[manager.go:ErrUnknownServer]` `[manager.go:ErrInvalidBuildRequest]`
-  `[manager.go:Manager]` `[manager.go:BuildRequest]`
-  `[manager.go:SetupStatus]` `[manager.go:BuildStatus]`
-  `[manager.go:EncodeSettings]` `[manager.go:ManagedEncoder]` (`Encode`,
-  `Prepare`, `Settings`) `[manager.go:EncoderSet]` `[manager.go:BuildTarget]`
+  `[manager.go:Manager]` `[manager.go:Manager.StartBuild]`
+  `[manager.go:Manager.TryBuild]` `[manager.go:Manager.Status]`
+  `[manager.go:Manager.BuildState]` `[manager.go:Manager.Wait]`
+  `[manager.go:Manager.Pause]` `[manager.go:Manager.Shutdown]`
+  `[manager.go:Manager.Generations]`
+  `[manager.go:Manager.GenerationsWithoutEndpoint]`
+  `[manager.go:Manager.Activate]` `[manager.go:Manager.Retire]`
+  `[manager.go:BuildRequest]` `[manager.go:SetupStatus]`
+  `[manager.go:BuildStatus]` `[manager.go:EncodeSettings]`
+  `[manager.go:ManagedEncoder]` (`Encode`, `Prepare`, `Settings`)
+  `[manager.go:EncoderSet]` `[manager.go:BuildTarget]`
   `[manager.go:SearchReport]` `[manager.go:NewManager]`
   `[manager.go:NewResolvingManager]` — Serializes background/synchronous
   builds, status/ETA reporting, pause/shutdown, and manual

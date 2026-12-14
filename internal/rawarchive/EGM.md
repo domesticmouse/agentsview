@@ -73,10 +73,14 @@ capture packaging (`Capture`, `LoadCapture`), capture import and seeding
   deletion-count mismatches, and unowned machine deletion keys when not
   seeding), and all file hashes/sizes before atomic publish.
 - `[copy.go:Copy]`, `[seed.go:Seed]`, `[recovery.go:Archive.Backup]`,
-  `[recovery.go:Restore]`: Enforce `RecoverySettings.validate()`,
-  non-overlapping paths (`rejectPathsOverlap`), and 32-hex installation ID
-  validation (`validateRecoveryIdentity`). `[copy.go:Copy]`, `[seed.go:Seed]`,
-  and `[recovery.go:Restore]` require non-existent destinations (`os.Lstat`
+  `[recovery.go:Restore]`: Enforce `RecoverySettings.validate()` and
+  non-overlapping paths (`rejectPathsOverlap`), while 32-hex installation ID
+  validation (`validateRecoveryIdentity`) is enforced by
+  `[capture.go:Capture]`, `[capture_manifest.go:LoadCapture]` (used by
+  `[seed.go:Seed]`), `[recovery.go:Archive.Backup]`, and
+  `[recovery.go:loadRecovery]` (used by `[recovery.go:Restore]`), not
+  `[copy.go:Copy]`. `[copy.go:Copy]`, `[seed.go:Seed]`, and
+  `[recovery.go:Restore]` require non-existent destinations (`os.Lstat`
   returning `os.ErrNotExist` and publishing via `atomicfile.RenameNoReplace`),
   whereas `[recovery.go:Archive.Backup]` uses `os.Lstat(destination)` to
   initialize a new repository (`docbank.InitBackupRepository`) on
