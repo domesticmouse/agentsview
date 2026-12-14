@@ -517,23 +517,35 @@ func formatTask(input gjson.Result) string {
 }
 
 // resolveFilePath extracts a file path from tool input, trying
-// file_path, path, filePath, and file in order. Covers Claude Code,
-// Amp, Pi, and Kiro IDE payload shapes.
+// file_path, path, filePath, file, Path, TargetFile, AbsolutePath,
+// AbsolutePathURI (URI-decoded), and ScriptPath in order. Covers Claude Code,
+// Amp, Pi, Kiro IDE, and Antigravity payload shapes while preserving precedence
+// for existing agents.
 func resolveFilePath(input gjson.Result) string {
-	if p := input.Get("file_path").Str; p != "" {
-		return p
+	for _, key := range []string{
+		"file_path",
+		"path",
+		"filePath",
+		"file",
+		"Path",
+		"TargetFile",
+		"AbsolutePath",
+	} {
+		if p := input.Get(key).Str; p != "" {
+			return p
+		}
 	}
-	if p := input.Get("path").Str; p != "" {
-		return p
+	if raw := input.Get("AbsolutePathURI").Str; raw != "" {
+		if p := FileURIPath(raw); p != "" {
+			return p
+		}
 	}
-	if p := input.Get("filePath").Str; p != "" {
-		return p
-	}
-	return input.Get("file").Str
+	return input.Get("ScriptPath").Str
 }
 
 // ResolveFilePathFromJSON extracts a file path from a tool call's raw input
-// JSON, checking file_path, path, filePath, then file. It returns "" when the
+// JSON, checking file_path, path, filePath, file, Path, TargetFile,
+// AbsolutePath, AbsolutePathURI, then ScriptPath. It returns "" when the
 // input is not valid JSON (e.g. a raw diff string) or carries no path key.
 func ResolveFilePathFromJSON(inputJSON string) string {
 	if inputJSON == "" || !gjson.Valid(inputJSON) {

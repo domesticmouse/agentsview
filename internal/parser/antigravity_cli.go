@@ -165,7 +165,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			normalizeAntigravityCLIUserMessage(&dbResult.messages[i], userHistory)
 		}
 	}
-	brainTranscriptSteps := renderAntigravityBrainTranscriptSteps(
+	brainTranscriptSteps := renderAntigravityBrainTranscriptStepsRaw(
 		brainTranscriptEntries,
 	)
 	brainTranscriptMsgs := make([]ParsedMessage, len(brainTranscriptSteps))
@@ -473,6 +473,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		sess.ParentSessionID = antigravityCLIIDPrefix + parentCascadeID
 		sess.RelationshipType = RelSubagent
 	}
+	linkAntigravitySubagentToolCalls(messages, antigravityCLIIDPrefix, id)
 	accumulateMessageTokenUsage(sess, messages)
 	applyUsageEventTokenTotals(sess, usageEvents)
 	// Flag gen_metadata that decoded into zero usage. Computed from the FINAL
@@ -890,7 +891,7 @@ func normalizeAntigravityCLIUserMessage(msg *ParsedMessage, history *antigravity
 	if history.hasExactPrompt(msg.Content) {
 		return
 	}
-	extracted := extractAntigravityCLIUserRequest(msg.Content)
+	extracted := extractAntigravityUserRequest(msg.Content)
 	if normalizedAntigravityPrompt(extracted) == antigravityCLINoToolCallNudge {
 		if !history.hasNormalizedPrompt(extracted) && !history.hasUntaggedNudgeNear(msg.Timestamp) {
 			msg.Content = extracted
@@ -1025,16 +1026,19 @@ func canonicalAntigravityWorkspace(workspace string) string {
 	return cleaned
 }
 
-var antigravityCLIUserRequestRegex = regexp.MustCompile(
-	`(?s)^<USER_REQUEST>(.*)</USER_REQUEST>\s*<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>\s*(?:<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>\s*)?$`,
+var antigravityUserRequestRegex = regexp.MustCompile(
+	`(?s)^(.*?)<USER_REQUEST>(.*)</USER_REQUEST>\s*<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>\s*(?:<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>\s*)?$`,
 )
 
-// extractAntigravityCLIUserRequest recognizes the complete injected metadata tail.
-// Literal tags, incomplete envelopes, and empty requests retain their source text.
-func extractAntigravityCLIUserRequest(s string) string {
-	if match := antigravityCLIUserRequestRegex.FindStringSubmatch(strings.TrimSpace(s)); match != nil {
+// extractAntigravityUserRequest strips Antigravity's <USER_REQUEST> /
+// <ADDITIONAL_METADATA> / <USER_SETTINGS_CHANGE> envelope while preserving any
+// non-empty leading inline-review prose. Literal tags, incomplete envelopes,
+// and empty requests retain their source text.
+func extractAntigravityUserRequest(s string) string {
+	if match := antigravityUserRequestRegex.FindStringSubmatch(strings.TrimSpace(s)); match != nil {
+		leading := strings.TrimSpace(match[1])
 		// Remove only the envelope's framing newlines, preserving prompt spacing.
-		request, ok := strings.CutPrefix(match[1], "\r\n")
+		request, ok := strings.CutPrefix(match[2], "\r\n")
 		if !ok {
 			request = strings.TrimPrefix(request, "\n")
 		}
@@ -1042,7 +1046,13 @@ func extractAntigravityCLIUserRequest(s string) string {
 		if !ok {
 			request = strings.TrimSuffix(request, "\n")
 		}
-		if strings.TrimSpace(request) != "" {
+		hasRequest := strings.TrimSpace(request) != ""
+		switch {
+		case leading != "" && hasRequest:
+			return leading + "\n\n" + request
+		case leading != "":
+			return leading
+		case hasRequest:
 			return request
 		}
 	}
@@ -1431,6 +1441,7 @@ func antigravityCLICompanionPaths(path string) []string {
 			path + "-wal",
 			base + ".trajectory.json",
 			antigravityBrainTranscriptPath(root, id),
+			antigravityBrainTranscriptFullPath(root, id),
 		}
 		return append(companions, antigravityBrainCompanions(
 			filepath.Join(root, "brain", id),
@@ -1442,6 +1453,7 @@ func antigravityCLICompanionPaths(path string) []string {
 		historyPath,
 		strings.TrimSuffix(path, ".pb") + ".trajectory.json",
 		antigravityBrainTranscriptPath(root, id),
+		antigravityBrainTranscriptFullPath(root, id),
 	}
 	return append(companions, antigravityBrainCompanions(
 		filepath.Join(root, "brain", id),
@@ -1975,16 +1987,111 @@ func agyToolDetail(name, inputJSON string) string {
 	switch name {
 	case "view_file":
 		if p := getString("AbsolutePathURI", "AbsolutePath", "path"); p != "" {
-			p = strings.TrimPrefix(p, "file://")
+			if decoded := FileURIPath(p); decoded != "" {
+				p = decoded
+			} else {
+				p = strings.TrimPrefix(p, "file://")
+			}
+			return filepath.Base(p)
+		}
+	case "read_file", "edit_file", "write_file":
+		if p := getString("Path", "file_path", "path"); p != "" {
 			return filepath.Base(p)
 		}
 	case "write_to_file", "replace_file_content", "multi_replace_file_content":
 		if p := getString("TargetFile", "file_path", "path"); p != "" {
 			return filepath.Base(p)
 		}
-	case "invoke_subagent", "define_subagent":
+	case "list_dir":
+		if p := getString("DirectoryPath"); p != "" {
+			return filepath.Base(p)
+		}
+		if raw := getString("DirectoryPathURI"); raw != "" {
+			if decoded := FileURIPath(raw); decoded != "" {
+				return filepath.Base(decoded)
+			}
+		}
+	case "grep_search":
+		if q := getString("Query"); q != "" {
+			return q
+		}
+	case "run_command":
+		if s := getString("toolSummary", "CommandLine"); s != "" {
+			return s
+		}
+	case "call_mcp_tool":
+		server := getString("ServerName")
+		tool := getString("ToolName")
+		if server != "" && tool != "" {
+			return server + "/" + tool
+		}
+		if tool != "" {
+			return tool
+		}
+	case "invoke_subagent":
+		role := getString("Role")
+		typeName := getString("TypeName")
+		if role != "" && typeName != "" {
+			return role + " (" + typeName + ")"
+		}
+		if role != "" {
+			return role
+		}
 		if p := getString("name", "TypeName"); p != "" {
 			return p
+		}
+	case "define_subagent":
+		if p := getString("name", "TypeName"); p != "" {
+			return p
+		}
+	case "swarm":
+		if action := getString("action"); action != "" {
+			if target := getString("name"); target != "" {
+				return action + " " + target
+			}
+			return action
+		}
+	case "run_workflow":
+		if d := getString("Description"); d != "" {
+			return d
+		}
+		if p := getString("ScriptPath"); p != "" {
+			return filepath.Base(p)
+		}
+	case "enter_plan_mode":
+		if r := getString("reason"); r != "" {
+			return r
+		}
+	case "update_focus":
+		if f := getString("focus"); f != "" {
+			return f
+		}
+	case "list_resources":
+		if s := getString("ServerName"); s != "" {
+			return s
+		}
+	case "read_resource":
+		if u := getString("Uri", "ServerName"); u != "" {
+			return u
+		}
+	case "search_marketplace":
+		if raw, ok := input["queries"]; ok {
+			var queries []string
+			if err := json.Unmarshal(raw, &queries); err == nil {
+				for _, q := range queries {
+					if t := strings.TrimSpace(q); t != "" {
+						return t
+					}
+				}
+			}
+		}
+	case "lookup_skill":
+		if s := getString("skill_name"); s != "" {
+			return s
+		}
+	case "webview_browser":
+		if i := getString("intention"); i != "" {
+			return i
 		}
 	case "send_message":
 		if p := getString("Recipient"); p != "" {
@@ -2019,6 +2126,102 @@ func agyToolDetail(name, inputJSON string) string {
 		}
 	}
 	return name
+}
+
+const antigravitySubagentCreatedPrefix = "Created the following subagent"
+
+// linkAntigravitySubagentToolCalls populates ParsedToolCall.SubagentSessionID
+// for single-child invoke_subagent calls whose paired tool result starts with
+// "Created the following subagent". Multi-child spawns (more than one distinct
+// valid child conversationId) and self-links are left unlinked.
+func linkAntigravitySubagentToolCalls(
+	messages []ParsedMessage, idPrefix, rawSessionID string,
+) {
+	if len(messages) == 0 || idPrefix == "" {
+		return
+	}
+	selfID := canonicalAgyCascadeID(strings.TrimPrefix(rawSessionID, antigravityImplicitTag))
+	// Collect child conversation IDs per tool_use_id from paired tool results.
+	childrenByCall := make(map[string]map[string]struct{})
+	for i := range messages {
+		for _, tr := range messages[i].ToolResults {
+			if tr.ToolUseID == "" {
+				continue
+			}
+			ids := extractAntigravitySubagentIDs(tr.DecodedContent(), selfID)
+			if len(ids) == 0 {
+				continue
+			}
+			set := childrenByCall[tr.ToolUseID]
+			if set == nil {
+				set = make(map[string]struct{}, len(ids))
+				childrenByCall[tr.ToolUseID] = set
+			}
+			for _, childID := range ids {
+				set[childID] = struct{}{}
+			}
+		}
+	}
+	if len(childrenByCall) == 0 {
+		return
+	}
+	for i := range messages {
+		for j := range messages[i].ToolCalls {
+			tc := &messages[i].ToolCalls[j]
+			if tc.ToolName != "invoke_subagent" || tc.ToolUseID == "" || tc.SubagentSessionID != "" {
+				continue
+			}
+			children := childrenByCall[tc.ToolUseID]
+			if len(children) != 1 {
+				continue
+			}
+			for childID := range children {
+				tc.SubagentSessionID = idPrefix + childID
+			}
+		}
+	}
+}
+
+func extractAntigravitySubagentIDs(output, selfID string) []string {
+	trimmed := strings.TrimSpace(output)
+	rest, ok := strings.CutPrefix(trimmed, antigravitySubagentCreatedPrefix)
+	if !ok {
+		return nil
+	}
+	var (
+		ids  []string
+		seen = make(map[string]struct{})
+	)
+	for {
+		idx := strings.IndexByte(rest, '{')
+		if idx < 0 {
+			break
+		}
+		rest = rest[idx:]
+		dec := jsontext.NewDecoder(strings.NewReader(rest))
+		val, err := dec.ReadValue()
+		if err != nil {
+			rest = rest[1:]
+			continue
+		}
+		var payload struct {
+			ConversationID string `json:"conversationId"`
+		}
+		if json.Unmarshal(val, &payload) == nil {
+			if uuid := canonicalAgyCascadeID(strings.TrimSpace(payload.ConversationID)); uuid != "" && uuid != selfID {
+				if _, dup := seen[uuid]; !dup {
+					seen[uuid] = struct{}{}
+					ids = append(ids, uuid)
+				}
+			}
+		}
+		offset := int(dec.InputOffset())
+		if offset <= 0 || offset >= len(rest) {
+			break
+		}
+		rest = rest[offset:]
+	}
+	return ids
 }
 
 // agyTrajectoryParseResult is the decoded output of one trajectory

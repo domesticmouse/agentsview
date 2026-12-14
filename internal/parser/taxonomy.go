@@ -90,17 +90,20 @@ func NormalizeToolCategory(rawName string) string {
 		return "Task"
 
 	// Antigravity tools
-	case "view_file", "read_url_content":
+	case "view_file", "read_url_content", "list_dir":
 		return "Read"
 	case "replace_file_content", "multi_replace_file_content":
 		return "Edit"
 	case "write_to_file":
 		return "Write"
 	case "define_subagent", "invoke_subagent", "manage_subagents",
-		"send_message", "manage_task":
+		"send_message", "manage_task", "swarm", "run_workflow":
 		return "Task"
 	case "ask_permission", "ask_question", "schedule", "search_web",
-		"generate_image":
+		"generate_image", "enter_plan_mode", "exit_plan_mode", "finish",
+		"update_focus", "update_steps", "search_marketplace",
+		"list_plugin_accounts", "lookup_skill", "webview_browser",
+		"list_resources", "read_resource":
 		return "Tool"
 
 	// OpenCode tools (lowercase variants)

@@ -6019,10 +6019,31 @@ schemas keep their existing ordering behavior.
   The brain transcript needs no protobuf decoding: it is line-delimited JSON
   with named fields, verified 2026-09-26 against transcripts two Antigravity
   builds wrote, and it is read as untrusted structured input. Rechecked
-  2026-09-29 with synthetic transcripts through the parser and SQLite sync:
-  read failures preserve archived messages, and database creation/removal
-  keeps one conversation ID and selects the surviving source. Copies with the
-  same conversation UUID across configured roots share that ID. An unreadable
+  2026-12-14 against local Antigravity Desktop transcripts: Antigravity writes
+  an untruncated sibling `transcript_full.jsonl` beside `transcript.jsonl`
+  with identical line counts and `step_index` sequences, avoiding
+  middle-truncation (`truncated_fields`) and double-JSON-encoded
+  `tool_calls[].args`. Agentsview keeps `transcript.jsonl` as the canonical
+  standalone session path while preferring sibling `transcript_full.jsonl` via
+  streaming line reads under the 64 MiB cap (falling back silently to
+  `transcript.jsonl` on `ENOENT` or over-cap, skipping partially written
+  trailing JSON lines, and failing closed on non-`ENOENT` I/O errors), wires
+  `transcript_full.jsonl` into IDE/CLI companions, watch globs, and changed-path
+  routing, strips `<USER_REQUEST>` / `<ADDITIONAL_METADATA>` /
+  `<USER_SETTINGS_CHANGE>` envelopes on `USER_EXPLICIT` steps while preserving
+  non-empty leading inline-review prose, extracts Antigravity PascalCase
+  file-path keys (`Path`, `TargetFile`, `AbsolutePath`, `AbsolutePathURI`,
+  `ScriptPath`) with Desktop repository-touch tracking, maps newer Antigravity
+  tools in `NormalizeToolCategory` and `agyToolDetail`, and links single-child
+  `invoke_subagent` calls whose paired result starts with
+  `"Created the following subagent"` (stream-decoding embedded protojson
+  `conversationId` values, guarding self-links, and leaving multi-worker
+  spawns and unverified `swarm` outputs unlinked). Data version 228 reparses
+  `antigravity` and `antigravity-cli` sources in place. Rechecked 2026-09-29
+  with synthetic transcripts through the parser and SQLite sync: read failures
+  preserve archived messages, and database creation/removal keeps one
+  conversation ID and selects the surviving source. Copies with the same
+  conversation UUID across configured roots share that ID. An unreadable
   database still reports an error instead of replacing archived content with a
   potentially incomplete transcript.
 
@@ -6072,8 +6093,9 @@ schemas keep their existing ordering behavior.
   held `["file:///<folder>"]`, and a `research` sub-agent the main
   conversation invoked wrote its own `conversations/<uuid>.db` and a row
   naming the main conversation, with `nesting_depth` 1. Top-level rows hold
-  `''`. The Antigravity app and IDE read the same table for titles, but their
-  values for these columns remain unconfirmed.
+  `''`. Confirmed 2026-12-14 against local Antigravity Desktop
+  `conversation_summaries.db` rows: Desktop populates both `workspace_uris`
+  and `parent_conversation_id` in the same schema.
 
 - **Workspace and parent handling:** Agentsview takes the first `file:` URI as
   the session CWD and derives the project from it. Windows drive URIs become

@@ -236,6 +236,7 @@ func TestAntigravityCLIProviderSourceMethods(t *testing.T) {
 		"*.md",
 		"*.md.metadata.json",
 		"transcript.jsonl",
+		"transcript_full.jsonl",
 	}, plan.Roots[1].IncludeGlobs)
 	assert.Equal(t, filepath.Join(root, "conversations"), plan.Roots[2].Path)
 	assert.False(t, plan.Roots[2].Recursive)

@@ -810,9 +810,16 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // slash commands, and multi-segment text are preserved while skipping
 // <runtime_info>. Re-parse Antigravity and Antigravity CLI sources in place;
 // source and session identities are unchanged.)
+// (228: prefer Antigravity transcript_full.jsonl, extract PascalCase
+// file_path keys and enable Desktop repository touches, strip <USER_REQUEST>
+// envelopes in brain transcripts while preserving leading review prose,
+// categorize newer Antigravity tools and format agyToolDetail summaries, and
+// link single-child invoke_subagent tool calls. Re-parse Antigravity and
+// Antigravity CLI sources in place; source and session identities are
+// unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 227
+	dataVersion                         = 228
 )
 
 const archiveOnlyVersionBase = 1 << 20

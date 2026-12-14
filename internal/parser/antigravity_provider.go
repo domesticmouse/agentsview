@@ -339,6 +339,7 @@ func (s antigravitySourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 					"*.md",
 					"*.md.metadata.json",
 					antigravityBrainTranscriptName,
+					antigravityBrainTranscriptFullName,
 				},
 				DebounceKey: string(AgentAntigravity) + ":brain:" + root,
 			},
@@ -481,9 +482,9 @@ func (s antigravitySourceSet) sourceForChangedPath(
 	if dbPath, _, ok := antigravityConversationDBForPath(root, path); ok {
 		return s.sourceRef(ctx, root, dbPath, true)
 	}
-	if transcriptRoot, _, ok := antigravityBrainTranscriptConversation(path); ok &&
+	if transcriptRoot, id, ok := antigravityBrainTranscriptConversation(path); ok &&
 		samePath(transcriptRoot, root) {
-		return s.sourceRef(ctx, root, path, true)
+		return s.sourceRef(ctx, root, antigravityBrainTranscriptPath(root, id), true)
 	}
 	for _, sidecarID := range []func(string, string) (string, bool){
 		antigravityIDETrajectoryID, antigravityAnnotationID, antigravityBrainID,
@@ -527,10 +528,11 @@ func (s antigravitySourceSet) resolveSource(
 		if IsRegularFile(dbPath) {
 			return antigravitySource{Root: root, Path: dbPath, ID: id}, true
 		}
-		if !allowMissing && !IsRegularFile(path) {
+		canonical := antigravityBrainTranscriptPath(root, id)
+		if !allowMissing && !IsRegularFile(canonical) {
 			return antigravitySource{}, false
 		}
-		return antigravitySource{Root: root, Path: path, ID: id}, true
+		return antigravitySource{Root: root, Path: canonical, ID: id}, true
 	}
 	dbPath, id, ok := antigravityConversationDBForPath(root, path)
 	if !ok || dbPath != path {

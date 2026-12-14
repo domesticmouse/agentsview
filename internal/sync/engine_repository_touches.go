@@ -201,9 +201,6 @@ func repositoryTouchTargets(sessionCwd string, call db.ToolCall) []repositoryTou
 func structuredTouchPath(fields map[string]any) string {
 	for _, key := range []string{
 		"notebook_path",
-		"Path",
-		"TargetFile",
-		"AbsolutePath",
 		"DirectoryPath",
 		"SearchPath",
 	} {
@@ -212,7 +209,6 @@ func structuredTouchPath(fields map[string]any) string {
 		}
 	}
 	for _, key := range []string{
-		"AbsolutePathURI",
 		"DirectoryPathURI",
 		"SearchPathURI",
 	} {

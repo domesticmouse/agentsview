@@ -39,6 +39,8 @@ func TestAntigravityCLIUserRequestContent(t *testing.T) {
 		{name: "incomplete settings", content: "<USER_REQUEST>Prompt</USER_REQUEST><ADDITIONAL_METADATA>context</ADDITIONAL_METADATA><USER_SETTINGS_CHANGE>setting", want: "<USER_REQUEST>Prompt</USER_REQUEST><ADDITIONAL_METADATA>context</ADDITIONAL_METADATA><USER_SETTINGS_CHANGE>setting"},
 		{name: "empty request", content: "<USER_REQUEST> \n</USER_REQUEST><ADDITIONAL_METADATA>context</ADDITIONAL_METADATA>", want: "<USER_REQUEST> \n</USER_REQUEST><ADDITIONAL_METADATA>context</ADDITIONAL_METADATA>"},
 		{name: "mid-text literal tags", content: "Explain <USER_REQUEST>Prompt</USER_REQUEST> tags.", want: "Explain <USER_REQUEST>Prompt</USER_REQUEST> tags."},
+		{name: "leading review prose with request", content: "File review note on line 10\n<USER_REQUEST>\nFix this\n</USER_REQUEST>\n<ADDITIONAL_METADATA>context</ADDITIONAL_METADATA>", want: "File review note on line 10\n\nFix this"},
+		{name: "leading review prose with empty request", content: "Only review comment\n<USER_REQUEST>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>context</ADDITIONAL_METADATA>", want: "Only review comment"},
 		{name: "assistant", content: "<USER_REQUEST>quoted prompt</USER_REQUEST><ADDITIONAL_METADATA>context</ADDITIONAL_METADATA>", want: "<USER_REQUEST>quoted prompt</USER_REQUEST><ADDITIONAL_METADATA>context</ADDITIONAL_METADATA>", assistant: true},
 	}
 	for _, tc := range tests {
@@ -49,7 +51,51 @@ func TestAntigravityCLIUserRequestContent(t *testing.T) {
 				assert.Equal(t, tc.want, msg.Content)
 				return
 			}
-			assert.Equal(t, tc.want, extractAntigravityCLIUserRequest(tc.content))
+			assert.Equal(t, tc.want, extractAntigravityUserRequest(tc.content))
+		})
+	}
+}
+
+func TestAgyToolDetailNewerTools(t *testing.T) {
+	tests := []struct {
+		name  string
+		tool  string
+		input string
+		want  string
+	}{
+		{"read_file Path", "read_file", `{"Path":"/repo/internal/parser/content.go"}`, "content.go"},
+		{"edit_file Path", "edit_file", `{"Path":"/repo/main.go"}`, "main.go"},
+		{"write_file Path", "write_file", `{"Path":"/repo/out.md"}`, "out.md"},
+		{"list_dir DirectoryPath", "list_dir", `{"DirectoryPath":"/repo/internal/parser"}`, "parser"},
+		{"list_dir DirectoryPathURI", "list_dir", `{"DirectoryPathURI":"file:///repo/my%20dir"}`, "my dir"},
+		{"grep_search Query", "grep_search", `{"Query":"ResolveFilePathFromJSON"}`, "ResolveFilePathFromJSON"},
+		{"run_command toolSummary", "run_command", `{"toolSummary":"Run unit tests","CommandLine":"go test ./..."}`, "Run unit tests"},
+		{"run_command CommandLine fallback", "run_command", `{"CommandLine":"git status"}`, "git status"},
+		{"call_mcp_tool server and tool", "call_mcp_tool", `{"ServerName":"agentsview","ToolName":"search_content"}`, "agentsview/search_content"},
+		{"call_mcp_tool tool only", "call_mcp_tool", `{"ToolName":"search_content"}`, "search_content"},
+		{"invoke_subagent role and type", "invoke_subagent", `{"Role":"Spec Reviewer","TypeName":"research"}`, "Spec Reviewer (research)"},
+		{"invoke_subagent role only", "invoke_subagent", `{"Role":"Spec Reviewer"}`, "Spec Reviewer"},
+		{"invoke_subagent fallback type", "invoke_subagent", `{"TypeName":"research"}`, "research"},
+		{"swarm action and name", "swarm", `{"action":"add","name":"worker-1"}`, "add worker-1"},
+		{"swarm action only", "swarm", `{"action":"status"}`, "status"},
+		{"run_workflow description", "run_workflow", `{"Description":"Fan out checks","ScriptPath":"/repo/wf.py"}`, "Fan out checks"},
+		{"run_workflow script fallback", "run_workflow", `{"ScriptPath":"/repo/wf.py"}`, "wf.py"},
+		{"enter_plan_mode", "enter_plan_mode", `{"reason":"Design migration"}`, "Design migration"},
+		{"update_focus", "update_focus", `{"focus":"Running tests"}`, "Running tests"},
+		{"list_resources", "list_resources", `{"ServerName":"docs"}`, "docs"},
+		{"read_resource uri", "read_resource", `{"ServerName":"docs","Uri":"doc://guide"}`, "doc://guide"},
+		{"read_resource fallback", "read_resource", `{"ServerName":"docs"}`, "docs"},
+		{"search_marketplace", "search_marketplace", `{"queries":["firebase","firestore"]}`, "firebase"},
+		{"lookup_skill", "lookup_skill", `{"skill_name":"tdd"}`, "tdd"},
+		{"webview_browser", "webview_browser", `{"intention":"Inspect login page"}`, "Inspect login page"},
+		{"exit_plan_mode bare", "exit_plan_mode", `{}`, "exit_plan_mode"},
+		{"finish bare", "finish", `{}`, "finish"},
+		{"update_steps bare", "update_steps", `{"steps":[]}`, "update_steps"},
+		{"list_plugin_accounts bare", "list_plugin_accounts", `{}`, "list_plugin_accounts"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, agyToolDetail(tt.tool, tt.input))
 		})
 	}
 }

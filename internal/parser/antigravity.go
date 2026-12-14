@@ -48,10 +48,10 @@ func AntigravityFileInfo(path string) (os.FileInfo, error) {
 }
 
 func antigravityIDECompanionPaths(path string) []string {
-	if _, _, ok := antigravityBrainTranscriptConversation(path); ok {
-		// A brain transcript standing as its own session has no companions:
-		// it is the whole of what that session is parsed from.
-		return nil
+	if root, id, ok := antigravityBrainTranscriptConversation(path); ok {
+		// A standalone brain transcript prefers sibling transcript_full.jsonl
+		// when present, so its fingerprint must track transcript_full.jsonl.
+		return []string{antigravityBrainTranscriptFullPath(root, id)}
 	}
 	id := strings.TrimSuffix(filepath.Base(path), ".db")
 	root := filepath.Dir(filepath.Dir(path))
@@ -66,10 +66,12 @@ func antigravityIDECompanionPaths(path string) []string {
 		// change the fingerprint even when the database files themselves
 		// are untouched.
 		strings.TrimSuffix(path, ".db") + ".trajectory.json",
-		// The brain transcript is folded into this session's messages (see
-		// parseSession), so a transcript write must reparse the session even
-		// when the database files are untouched.
+		// The brain transcript (and its untruncated transcript_full.jsonl
+		// sibling) are folded into this session's messages (see parseSession),
+		// so a write to either must reparse the session even when the database
+		// files are untouched.
 		antigravityBrainTranscriptPath(root, id),
+		antigravityBrainTranscriptFullPath(root, id),
 	}
 	return append(companions, antigravityBrainCompanions(
 		filepath.Join(root, "brain", id),
@@ -260,6 +262,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 			Mtime: mtime,
 		},
 	}
+	linkAntigravitySubagentToolCalls(messages, antigravityIDPrefix, id)
 	accumulateMessageTokenUsage(sess, messages)
 	applyUsageEventTokenTotals(sess, usageEvents)
 	// gen_metadata rows with zero decoded usage events flag a possible

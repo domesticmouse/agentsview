@@ -687,10 +687,10 @@ parse-drift auditing (`ParseDiff`).
   `[engine_project_identity.go:Engine.withSourceRecordedRoot]`,
   `[engine_project_identity.go:Engine.invalidateWrittenIdentityForCheckout]`,
   `[engine_project_identity.go:Engine.recordCheckoutRemoteLocked]`).
-  `observeRepositoryTouchesWithObserver` resolves Claude/Codex tool-call
-  checkouts before content stripping, including `codexCodeModeTouchTargets`
-  parsing Codex code-mode `exec` JS ASTs for `tools.<name>(...)` targets
-  without inspecting shell command strings
+  `observeRepositoryTouchesWithObserver` resolves Claude/Codex/Antigravity
+  Desktop/Antigravity CLI tool-call checkouts before content stripping,
+  including `codexCodeModeTouchTargets` parsing Codex code-mode `exec` JS ASTs
+  for `tools.<name>(...)` targets without inspecting shell command strings
   (`[engine_repository_touches.go:Engine.observeRepositoryTouchesWithObserver]`,
   `[engine_repository_touches.go:codexCodeModeTouchTargets]`).
   `recomputeSignalsFromDBWithHook`, `recomputeFrictionFromDatabase`, and

@@ -16,7 +16,7 @@ import (
 // IsRepositoryTouchAgent reports whether sync observes repository touches for agent.
 func IsRepositoryTouchAgent(agent string) bool {
 	switch agent {
-	case string(parser.AgentClaude), string(parser.AgentCodex), string(parser.AgentAntigravityCLI):
+	case string(parser.AgentClaude), string(parser.AgentCodex), string(parser.AgentAntigravity), string(parser.AgentAntigravityCLI):
 		return true
 	default:
 		return false

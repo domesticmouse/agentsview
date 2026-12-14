@@ -83,6 +83,22 @@ func TestNormalizeToolCategory(t *testing.T) {
 		{"team_task", "Task"},
 		{"team_shutdown_teammate", "Task"},
 
+		// Antigravity tools
+		{"list_dir", "Read"},
+		{"swarm", "Task"},
+		{"run_workflow", "Task"},
+		{"enter_plan_mode", "Tool"},
+		{"exit_plan_mode", "Tool"},
+		{"finish", "Tool"},
+		{"update_focus", "Tool"},
+		{"update_steps", "Tool"},
+		{"search_marketplace", "Tool"},
+		{"list_plugin_accounts", "Tool"},
+		{"lookup_skill", "Tool"},
+		{"webview_browser", "Tool"},
+		{"list_resources", "Tool"},
+		{"read_resource", "Tool"},
+
 		// Amp tools
 		{"create_file", "Write"},
 		{"look_at", "Read"},

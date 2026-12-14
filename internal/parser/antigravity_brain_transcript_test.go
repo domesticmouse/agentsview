@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -456,4 +457,140 @@ func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
 			assert.Equal(t, tt.wantProse, prose)
 		})
 	}
+}
+
+func TestAntigravityBrainTranscriptFullPreferenceAndFallbacks(t *testing.T) {
+	const id = "11112222-3333-4444-5555-666666666666"
+	const childID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+	writePair := func(t *testing.T, truncated, full string) (string, string, string) {
+		t.Helper()
+		root := t.TempDir()
+		shortPath := antigravityBrainTranscriptPath(root, id)
+		fullPath := antigravityBrainTranscriptFullPath(root, id)
+		require.NoError(t, os.MkdirAll(filepath.Dir(shortPath), 0o755))
+		require.NoError(t, os.WriteFile(shortPath, []byte(truncated), 0o644))
+		if full != "" {
+			require.NoError(t, os.WriteFile(fullPath, []byte(full), 0o644))
+		}
+		return root, shortPath, fullPath
+	}
+
+	t.Run("prefers transcript_full.jsonl, strips envelope with leading prose, links single subagent, skips partial trailing line", func(t *testing.T) {
+		truncated := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T10:00:00Z","content":"Short prompt"}` + "\n" +
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:00:01Z","tool_calls":[{"name":"invoke_subagent","args":{"Role":"Code Reviewer","TypeName":"research"}}]}` + "\n" +
+			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:00:02Z","content":"truncated..."}` + "\n"
+
+		full := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T10:00:00Z","content":"Inline comment on line 4\n<USER_REQUEST>\nCheck the parser\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>x</USER_SETTINGS_CHANGE>"}` + "\n" +
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:00:01Z","tool_calls":[{"name":"invoke_subagent","args":{"Role":"Code Reviewer","TypeName":"research"}}]}` + "\n" +
+			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:00:02Z","content":"Created At: 2026-12-10T10:00:02Z\nCreated the following subagent:\n{\"conversationId\":\"` + childID + `\"}\nDone."}` + "\n" +
+			`{"step_index":3,"source":"MODEL","content":"partial trailing write`
+
+		_, shortPath, _ := writePair(t, truncated, full)
+		sess, msgs, err := parseAntigravityBrainTranscriptSession(shortPath, id, "proj", "local")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		assert.Equal(t, "Inline comment on line 4  Check the parser", sess.FirstMessage)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, "Inline comment on line 4\n\nCheck the parser", msgs[0].Content)
+		assert.Equal(t, len(msgs[0].Content), msgs[0].ContentLength)
+		require.NotNil(t, msgs[0].DialogueText)
+		assert.Equal(t, msgs[0].Content, *msgs[0].DialogueText)
+		assert.Equal(t, "[Task: Code Reviewer (research)]", msgs[1].Content)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.Equal(t, antigravityIDPrefix+childID, msgs[1].ToolCalls[0].SubagentSessionID)
+	})
+
+	t.Run("falls back to transcript.jsonl when transcript_full.jsonl is missing or over cap", func(t *testing.T) {
+		truncated := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T10:00:00Z","content":"Fallback prompt"}` + "\n"
+		_, shortPath, fullPath := writePair(t, truncated, "")
+
+		// ENOENT fallback.
+		entries, err := readAntigravityBrainTranscript(shortPath)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		assert.Equal(t, "Fallback prompt", entries[0].content)
+
+		// Over-cap (> 64 MiB) fallback.
+		f, err := os.Create(fullPath)
+		require.NoError(t, err)
+		_, err = f.Seek(maxAntigravityBrainTranscriptBytes, 0)
+		require.NoError(t, err)
+		_, err = f.Write([]byte("x"))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		entries, err = readAntigravityBrainTranscript(shortPath)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		assert.Equal(t, "Fallback prompt", entries[0].content)
+	})
+
+	t.Run("fails closed on non-ENOENT error reading transcript_full.jsonl", func(t *testing.T) {
+		truncated := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"Fallback prompt"}` + "\n"
+		_, shortPath, fullPath := writePair(t, truncated, "")
+		require.NoError(t, os.Mkdir(fullPath, 0o755))
+
+		_, err := readAntigravityBrainTranscript(shortPath)
+		require.Error(t, err)
+	})
+
+	t.Run("companion fingerprint and changed-path routing keep transcript.jsonl canonical", func(t *testing.T) {
+		truncated := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"Prompt"}` + "\n"
+		full := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"Prompt v1"}` + "\n"
+		root, shortPath, fullPath := writePair(t, truncated, full)
+
+		provider := newAntigravityTestProvider(t, root)
+		sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: fullPath})
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		assert.Equal(t, shortPath, sources[0].DisplayPath)
+
+		fp1, err := provider.Fingerprint(t.Context(), sources[0])
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(fullPath, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"Prompt v2 updated"}`+"\n"), 0o644))
+		fp2, err := provider.Fingerprint(t.Context(), sources[0])
+		require.NoError(t, err)
+		assert.NotEqual(t, fp1.Hash, fp2.Hash)
+	})
+}
+
+func TestLinkAntigravitySubagentToolCallsEdgeCases(t *testing.T) {
+	const (
+		selfID   = "11111111-2222-3333-4444-555555555555"
+		childOne = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+		childTwo = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+	)
+	makeResult := func(callID, text string) ParsedMessage {
+		raw, _ := json.Marshal(text)
+		return ParsedMessage{
+			Role: RoleUser,
+			ToolResults: []ParsedToolResult{{
+				ToolUseID:     callID,
+				ContentRaw:    string(raw),
+				ContentLength: len(text),
+			}},
+		}
+	}
+	msgs := []ParsedMessage{
+		{
+			Role: RoleAssistant,
+			ToolCalls: []ParsedToolCall{
+				{ToolUseID: "single", ToolName: "invoke_subagent"},
+				{ToolUseID: "multi", ToolName: "invoke_subagent"},
+				{ToolUseID: "self", ToolName: "invoke_subagent"},
+				{ToolUseID: "other", ToolName: "run_command"},
+			},
+		},
+		makeResult("single", "Created the following subagent:\n{\"conversationId\":\""+childOne+"\"}\nDone."),
+		makeResult("multi", "Created the following subagents:\n{\"conversationId\":\""+childOne+"\"}\n{\"conversationId\":\""+childTwo+"\"}"),
+		makeResult("self", "Created the following subagent:\n{\"conversationId\":\""+selfID+"\"}"),
+		makeResult("other", "Created the following subagent:\n{\"conversationId\":\""+childOne+"\"}"),
+	}
+
+	linkAntigravitySubagentToolCalls(msgs, antigravityCLIIDPrefix, selfID)
+	assert.Equal(t, antigravityCLIIDPrefix+childOne, msgs[0].ToolCalls[0].SubagentSessionID)
+	assert.Empty(t, msgs[0].ToolCalls[1].SubagentSessionID, "multi-child spawn stays unlinked")
+	assert.Empty(t, msgs[0].ToolCalls[2].SubagentSessionID, "self-link stays unlinked")
+	assert.Empty(t, msgs[0].ToolCalls[3].SubagentSessionID, "non-invoke_subagent stays unlinked")
 }

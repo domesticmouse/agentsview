@@ -3490,3 +3490,113 @@ func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
 		assert.Equal(t, "Here is a quote:\n\n> Working tree is clean.", msgs[0].Content)
 	}
 }
+
+func TestAntigravityTraceCorrectnessScopedUpgrade(t *testing.T) {
+	ctx := t.Context()
+	assert.ElementsMatch(t,
+		[]parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI},
+		db.ScopedDataVersionProviders(227, 228),
+	)
+	assert.True(t, db.IsRepositoryTouchAgent(string(parser.AgentAntigravity)))
+
+	const (
+		brainID = "22223333-4444-5555-6666-777777777777"
+		cliID   = "11112222-3333-4444-5555-666666666666"
+		codexID = "0198a111-0000-7000-8000-00000000a228"
+	)
+	ideRoot := t.TempDir()
+	cliRoot := t.TempDir()
+	codexRoot := t.TempDir()
+
+	for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
+		src := filepath.Join("..", "parser", "testdata", "data-version-corpus", "antigravity", "brain", brainID, ".system_generated", "logs", name)
+		data, err := os.ReadFile(src)
+		require.NoError(t, err)
+		dbtest.WriteTestFile(t, filepath.Join(ideRoot, "brain", brainID, ".system_generated", "logs", name), data)
+	}
+	cliSrc := filepath.Join("..", "parser", "testdata", "data-version-corpus", "antigravity-cli", "conversations", cliID+".db")
+	cliData, err := os.ReadFile(cliSrc)
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(cliRoot, "conversations", cliID+".db"), cliData)
+
+	dbtest.WriteTestFile(t, filepath.Join(codexRoot, "rollout-2026-12-01T10-00-00-"+codexID+".jsonl"), []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(codexID, "/work/project", "codex_cli_rs", "2026-12-01T15:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "Unaffected codex prompt.", "2026-12-01T15:00:01Z"),
+		testjsonl.CodexMsgJSON("assistant", "Reply.", "2026-12-01T15:00:02Z"),
+	)))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine: "local",
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentAntigravity:    {ideRoot},
+			parser.AgentAntigravityCLI: {cliRoot},
+			parser.AgentCodex:          {codexRoot},
+		},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	ideSessionID := "antigravity:" + brainID
+	cliSessionID := "antigravity-cli:" + cliID
+	codexSessionID := "codex:" + codexID
+
+	// Simulate pre-228 archive state with truncated content, missing file_path,
+	// uncategorized tools, and unlinked subagent tool call while preserving IDs.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE messages SET content = 'Truncated prompt', dialogue_text = 'Truncated prompt' WHERE session_id = ? AND ordinal = 0`,
+			ideSessionID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE tool_calls SET file_path = '', category = 'Other', subagent_session_id = '' WHERE session_id = ?`,
+			ideSessionID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 227`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 227`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(228))
+	reopened, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, codexSessionID))
+	assert.Equal(t, 227, reopened.GetSessionDataVersion(ctx, ideSessionID))
+	assert.Equal(t, 227, reopened.GetSessionDataVersion(ctx, cliSessionID))
+
+	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(reopenedEngine.Close)
+	stats := reopenedEngine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+
+	fresh := dbtest.OpenTestDB(t)
+	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	require.Equal(t, 3, freshEngine.SyncAll(ctx, nil).Synced)
+	freshEngine.Close()
+
+	for _, id := range []string{ideSessionID, cliSessionID, codexSessionID} {
+		assertParsedSessionEqual(t, reopened, fresh, id)
+	}
+	msgs, err := reopened.GetAllMessages(ctx, ideSessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "Inline review comment\n\nAudit the trace parser", msgs[0].Content)
+	require.Len(t, msgs[1].ToolCalls, 4)
+	assert.Equal(t, "/work/repo/main.go", msgs[1].ToolCalls[0].FilePath)
+	assert.Equal(t, "Read", msgs[1].ToolCalls[1].Category)
+	assert.Equal(t, "Tool", msgs[1].ToolCalls[2].Category)
+	assert.Equal(t, "antigravity:33334444-5555-6666-7777-888888888888", msgs[1].ToolCalls[3].SubagentSessionID)
+}

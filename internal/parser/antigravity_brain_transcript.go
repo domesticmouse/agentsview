@@ -1,7 +1,9 @@
 package parser
 
 import (
+	"bufio"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -53,19 +55,23 @@ import (
 // any outbound channel.
 
 const (
-	// antigravityBrainTranscriptName is the transcript's file name; the two
-	// directories above it are fixed by the brain's own layout.
-	antigravityBrainTranscriptName = "transcript.jsonl"
-	antigravityBrainGeneratedDir   = ".system_generated"
-	antigravityBrainLogsDir        = "logs"
+	// antigravityBrainTranscriptName is the canonical transcript file name;
+	// antigravityBrainTranscriptFullName is its untruncated sibling written
+	// beside it under brain/<uuid>/.system_generated/logs/.
+	antigravityBrainTranscriptName     = "transcript.jsonl"
+	antigravityBrainTranscriptFullName = "transcript_full.jsonl"
+	antigravityBrainGeneratedDir       = ".system_generated"
+	antigravityBrainLogsDir            = "logs"
 
 	// maxAntigravityBrainTranscriptBytes caps the transcript read, matching
 	// the cap on the trajectory sidecar next door.
 	maxAntigravityBrainTranscriptBytes = maxTrajectorySidecarBytes
 )
 
-// antigravityBrainTranscriptPath returns where conversation id's brain
-// transcript lives under root.
+var errAntigravityBrainTranscriptTooLarge = errors.New("antigravity brain transcript exceeds size cap")
+
+// antigravityBrainTranscriptPath returns where conversation id's canonical
+// brain transcript lives under root.
 func antigravityBrainTranscriptPath(root, id string) string {
 	return filepath.Join(
 		root, "brain", id,
@@ -75,13 +81,26 @@ func antigravityBrainTranscriptPath(root, id string) string {
 	)
 }
 
+// antigravityBrainTranscriptFullPath returns where conversation id's
+// untruncated brain transcript sibling lives under root.
+func antigravityBrainTranscriptFullPath(root, id string) string {
+	return filepath.Join(
+		root, "brain", id,
+		antigravityBrainGeneratedDir,
+		antigravityBrainLogsDir,
+		antigravityBrainTranscriptFullName,
+	)
+}
+
 // antigravityBrainTranscriptConversation reports whether path is a brain
-// transcript and, if so, returns the root it sits under and the conversation
-// id it belongs to. The shape is checked segment by segment so a file that
-// merely shares the name is not mistaken for one.
+// transcript (transcript.jsonl or transcript_full.jsonl) and, if so, returns
+// the root it sits under and the conversation id it belongs to. The shape is
+// checked segment by segment so a file that merely shares the name is not
+// mistaken for one.
 func antigravityBrainTranscriptConversation(path string) (string, string, bool) {
 	clean := filepath.Clean(path)
-	if filepath.Base(clean) != antigravityBrainTranscriptName {
+	base := filepath.Base(clean)
+	if base != antigravityBrainTranscriptName && base != antigravityBrainTranscriptFullName {
 		return "", "", false
 	}
 	logs := filepath.Dir(clean)
@@ -151,10 +170,32 @@ type antigravityBrainTranscriptEntry struct {
 	toolCalls []ParsedToolCall
 }
 
-// readAntigravityBrainTranscript parses the transcript at path into entries
-// ordered by step_index. A line that is not an object, or that carries no
-// step fields at all, is skipped; the rest of the file still reads.
+// readAntigravityBrainTranscript parses the brain transcript at path into
+// entries ordered by step_index. When path is transcript.jsonl, it prefers the
+// untruncated sibling transcript_full.jsonl if present and within the size cap,
+// falling back silently to transcript.jsonl on ENOENT or over-cap while failing
+// closed on non-ENOENT I/O errors.
 func readAntigravityBrainTranscript(
+	path string,
+) ([]antigravityBrainTranscriptEntry, error) {
+	if filepath.Base(filepath.Clean(path)) == antigravityBrainTranscriptName {
+		fullPath := filepath.Join(filepath.Dir(path), antigravityBrainTranscriptFullName)
+		entries, err := readAntigravityBrainTranscriptFile(fullPath)
+		if err == nil {
+			return entries, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errAntigravityBrainTranscriptTooLarge) {
+			return nil, err
+		}
+	}
+	return readAntigravityBrainTranscriptFile(path)
+}
+
+// readAntigravityBrainTranscriptFile streams path line by line under
+// maxAntigravityBrainTranscriptBytes. A line that is not valid JSON (including
+// a partially written trailing line), is not an object, or carries no step
+// fields is skipped; the rest of the file still reads.
+func readAntigravityBrainTranscriptFile(
 	path string,
 ) ([]antigravityBrainTranscriptEntry, error) {
 	f, err := os.Open(path)
@@ -162,47 +203,53 @@ func readAntigravityBrainTranscript(
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(
-		io.LimitReader(f, maxAntigravityBrainTranscriptBytes+1),
-	)
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maxAntigravityBrainTranscriptBytes {
-		return nil, fmt.Errorf(
-			"antigravity brain transcript %s exceeds %d-byte cap",
-			path, int64(maxAntigravityBrainTranscriptBytes),
-		)
-	}
 
-	var entries []antigravityBrainTranscriptEntry
-	for line := range strings.SplitSeq(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || !gjson.Valid(line) {
-			continue
+	lr := &io.LimitedReader{R: f, N: maxAntigravityBrainTranscriptBytes + 1}
+	br := bufio.NewReaderSize(lr, 64*1024)
+
+	var (
+		entries []antigravityBrainTranscriptEntry
+		total   int64
+	)
+	for {
+		line, readErr := br.ReadString('\n')
+		total += int64(len(line))
+		if total > maxAntigravityBrainTranscriptBytes {
+			return nil, fmt.Errorf(
+				"%w: %s exceeds %d-byte cap",
+				errAntigravityBrainTranscriptTooLarge,
+				path, int64(maxAntigravityBrainTranscriptBytes),
+			)
 		}
-		parsed := gjson.Parse(line)
-		if !parsed.IsObject() {
-			continue
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, readErr
 		}
-		entry := antigravityBrainTranscriptEntry{
-			stepIndex: parsed.Get("step_index").Int(),
-			source:    parsed.Get("source").Str,
-			stepType:  parsed.Get("type").Str,
-			status:    parsed.Get("status").Str,
-			content:   parsed.Get("content").Str,
-			thinking:  parsed.Get("thinking").Str,
-			toolCalls: antigravityBrainToolCalls(parsed.Get("tool_calls")),
-		}
-		if entry.source == "" && entry.stepType == "" {
-			continue
-		}
-		if stamp := parsed.Get("created_at").Str; stamp != "" {
-			if ts, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
-				entry.createdAt = ts.UTC()
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && gjson.Valid(trimmed) {
+			parsed := gjson.Parse(trimmed)
+			if parsed.IsObject() {
+				entry := antigravityBrainTranscriptEntry{
+					stepIndex: parsed.Get("step_index").Int(),
+					source:    parsed.Get("source").Str,
+					stepType:  parsed.Get("type").Str,
+					status:    parsed.Get("status").Str,
+					content:   parsed.Get("content").Str,
+					thinking:  parsed.Get("thinking").Str,
+					toolCalls: antigravityBrainToolCalls(parsed.Get("tool_calls")),
+				}
+				if entry.source != "" || entry.stepType != "" {
+					if stamp := parsed.Get("created_at").Str; stamp != "" {
+						if ts, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+							entry.createdAt = ts.UTC()
+						}
+					}
+					entries = append(entries, entry)
+				}
 			}
 		}
-		entries = append(entries, entry)
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		return entries[i].stepIndex < entries[j].stepIndex
@@ -322,6 +369,19 @@ func collectAntigravityBrainTranscriptSteps(
 func renderAntigravityBrainTranscriptSteps(
 	entries []antigravityBrainTranscriptEntry,
 ) []antigravityBrainTranscriptStep {
+	return renderAntigravityBrainTranscriptStepsWithOptions(entries, true)
+}
+
+func renderAntigravityBrainTranscriptStepsRaw(
+	entries []antigravityBrainTranscriptEntry,
+) []antigravityBrainTranscriptStep {
+	return renderAntigravityBrainTranscriptStepsWithOptions(entries, false)
+}
+
+func renderAntigravityBrainTranscriptStepsWithOptions(
+	entries []antigravityBrainTranscriptEntry,
+	stripUserEnvelope bool,
+) []antigravityBrainTranscriptStep {
 	steps := make([]antigravityBrainTranscriptStep, 0, len(entries))
 	// pending holds the IDs of the latest planner step's calls that have no
 	// output yet.
@@ -354,9 +414,12 @@ func renderAntigravityBrainTranscriptSteps(
 		}
 		role, isSystem := roleForAntigravityBrainSource(entry.source)
 		content := entry.content
+		if stripUserEnvelope && entry.source == "USER_EXPLICIT" {
+			content = extractAntigravityUserRequest(content)
+		}
 		var dialogue *string
 		if !isSystem {
-			dialogue = antigravityDialogueText(entry.content)
+			dialogue = antigravityDialogueText(content)
 		}
 		toolCalls := slices.Clone(entry.toolCalls)
 		if entry.source == "MODEL" && !isAntigravityBrainToolOutput(entry) {
@@ -472,6 +535,11 @@ func parseAntigravityBrainTranscriptSession(
 		endedAt = info.ModTime()
 	}
 
+	effInfo := info
+	if combined, statErr := AntigravityFileInfo(path); statErr == nil {
+		effInfo = combined
+	}
+
 	sess := &ParsedSession{
 		ID:               antigravityIDPrefix + id,
 		Project:          project,
@@ -484,10 +552,11 @@ func parseAntigravityBrainTranscriptSession(
 		UserMessageCount: userCount,
 		File: FileInfo{
 			Path:  path,
-			Size:  info.Size(),
-			Mtime: info.ModTime().UnixNano(),
+			Size:  effInfo.Size(),
+			Mtime: effInfo.ModTime().UnixNano(),
 		},
 	}
+	linkAntigravitySubagentToolCalls(messages, antigravityIDPrefix, id)
 	accumulateMessageTokenUsage(sess, messages)
 	return sess, messages, nil
 }

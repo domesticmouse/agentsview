@@ -768,11 +768,24 @@ Subdirectories: None.
   `[antigravity_summaries.go:antigravitySummaries.fingerprintDigest]`,
   `[antigravity_summaries.go:FileURIPath]`,
   `[antigravity_titles.go:AntigravityResolvedTitles]`): Transcript precedence
-  is SQLite DB > covering `.trajectory.json` > covering `brain/` transcript >
-  partial fallback (`NeedsRetry=true`); `gen_metadata` usage takes precedence
-  over sidecars and
-  `[antigravity_cli.go:assignAntigravityUsageMessageOrdinals]` maps usage events
-  onto sorted message ordinals;
+  is SQLite DB > covering `.trajectory.json` > covering `brain/` transcript
+  (streaming sibling `transcript_full.jsonl` under the 64 MiB cap with silent
+  `ENOENT`/over-cap fallback to canonical `transcript.jsonl`, tracked in
+  companions, watch globs, and changed-path routing) > partial fallback
+  (`NeedsRetry=true`); `USER_EXPLICIT` / CLI prompts strip
+  `<USER_REQUEST>`/`<ADDITIONAL_METADATA>`/`<USER_SETTINGS_CHANGE>` envelopes
+  while preserving non-empty leading inline-review prose
+  (`[antigravity_cli.go:extractAntigravityUserRequest]`);
+  `[content.go:ResolveFilePathFromJSON]` recognizes Antigravity PascalCase
+  path keys (`Path`, `TargetFile`, `AbsolutePath`, `AbsolutePathURI`,
+  `ScriptPath`) after existing keys; single-child `invoke_subagent` results
+  starting with `"Created the following subagent"` populate
+  `SubagentSessionID` across Desktop, CLI, and brain-transcript paths while
+  guarding self-links and leaving multi-child spawns unlinked
+  (`[antigravity_cli.go:linkAntigravitySubagentToolCalls]`); `gen_metadata`
+  usage takes precedence over sidecars and
+  `[antigravity_cli.go:assignAntigravityUsageMessageOrdinals]` maps usage
+  events onto sorted message ordinals;
   `[antigravity_cli.go:demoteUnauthoredAntigravityCLINudges]` resolves
   deferred unauthored runner nudges closest-pair first within the same
   workspace; empty `implicit/*.pb` files with no recoverable data emit
