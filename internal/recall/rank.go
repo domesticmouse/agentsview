@@ -488,7 +488,6 @@ func matchesAgentFilter(entryAgent, filter string) bool {
 	if strings.TrimSpace(filter) == "" {
 		return true
 	}
-	matched := false
 	hasValues := false
 	for raw := range strings.SplitSeq(filter, ",") {
 		v := strings.TrimSpace(raw)
@@ -497,10 +496,10 @@ func matchesAgentFilter(entryAgent, filter string) bool {
 		}
 		hasValues = true
 		if entryAgent == v {
-			matched = true
+			return true
 		}
 	}
-	return !hasValues || matched
+	return !hasValues
 }
 
 func scoreEntry(

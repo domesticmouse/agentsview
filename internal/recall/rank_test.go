@@ -1680,12 +1680,22 @@ func TestRankFiltersAgentCSV(t *testing.T) {
 		{ID: "m-claude", Agent: "claude", Title: "Workspace plugin", Body: "Claude trace notes.", Status: recall.StatusAccepted},
 	}
 
-	gotExact := recall.Rank(entries, recall.Query{Text: "workspace plugin", Agent: "antigravity"})
-	require.Len(t, gotExact, 1)
-	assert.Equal(t, "m-agy", gotExact[0].Entry.ID)
-
-	gotCSV := recall.Rank(entries, recall.Query{Text: "workspace plugin", Agent: " antigravity , antigravity-cli "})
-	require.Len(t, gotCSV, 2)
-	ids := []string{gotCSV[0].Entry.ID, gotCSV[1].Entry.ID}
-	assert.ElementsMatch(t, []string{"m-agy", "m-cli"}, ids)
+	for _, tc := range []struct {
+		name  string
+		agent string
+		want  []string
+	}{
+		{"exact single", "antigravity", []string{"m-agy"}},
+		{"csv two agents", " antigravity , antigravity-cli ", []string{"m-agy", "m-cli"}},
+		{"comma-only unfiltered", " , , ", []string{"m-agy", "m-cli", "m-claude"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := recall.Rank(entries, recall.Query{Text: "workspace plugin", Agent: tc.agent})
+			ids := make([]string, len(got))
+			for i, r := range got {
+				ids[i] = r.Entry.ID
+			}
+			assert.ElementsMatch(t, tc.want, ids)
+		})
+	}
 }
