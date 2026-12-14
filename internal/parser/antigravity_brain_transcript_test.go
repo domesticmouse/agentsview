@@ -517,7 +517,7 @@ func TestAntigravityBrainTranscriptFullPreferenceAndFallbacks(t *testing.T) {
 		t.Cleanup(func() { _ = f.Close() })
 		_, err = f.Seek(maxAntigravityBrainTranscriptBytes, 0)
 		require.NoError(t, err)
-		_, err = f.Write([]byte("x"))
+		_, err = f.WriteString("x")
 		require.NoError(t, err)
 		require.NoError(t, f.Close())
 

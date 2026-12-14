@@ -89,23 +89,6 @@ func NormalizeToolCategory(rawName string) string {
 		"team_shutdown_teammate":
 		return "Task"
 
-	// Antigravity tools
-	case "view_file", "read_url_content", "list_dir":
-		return "Read"
-	case "replace_file_content", "multi_replace_file_content":
-		return "Edit"
-	case "write_to_file":
-		return "Write"
-	case "define_subagent", "invoke_subagent", "manage_subagents",
-		"send_message", "manage_task", "swarm", "run_workflow":
-		return "Task"
-	case "ask_permission", "ask_question", "schedule", "search_web",
-		"generate_image", "enter_plan_mode", "exit_plan_mode", "finish",
-		"update_focus", "update_steps", "search_marketplace",
-		"list_plugin_accounts", "lookup_skill", "webview_browser",
-		"list_resources", "read_resource":
-		return "Tool"
-
 	// OpenCode tools (lowercase variants)
 	// Note: "grep" is handled above in the Gemini section.
 	case "read":
@@ -343,6 +326,9 @@ func NormalizeToolCategory(rawName string) string {
 		return "Tool"
 
 	default:
+		if cat, ok := normalizeAntigravityToolCategory(rawName); ok {
+			return cat
+		}
 		// MCP tools may carry a server prefix (e.g.
 		// "Zencoder_subagent__ZencoderSubagent") or use
 		// spawn_subagent naming ("mcp__zen_subagents__spawn_subagent").
@@ -350,5 +336,27 @@ func NormalizeToolCategory(rawName string) string {
 			return "Task"
 		}
 		return "Other"
+	}
+}
+
+func normalizeAntigravityToolCategory(rawName string) (string, bool) {
+	switch rawName {
+	case "view_file", "read_url_content", "list_dir":
+		return "Read", true
+	case "replace_file_content", "multi_replace_file_content":
+		return "Edit", true
+	case "write_to_file":
+		return "Write", true
+	case "define_subagent", "invoke_subagent", "manage_subagents",
+		"send_message", "manage_task", "swarm", "run_workflow":
+		return "Task", true
+	case "ask_permission", "ask_question", "schedule", "search_web",
+		"generate_image", "enter_plan_mode", "exit_plan_mode", "finish",
+		"update_focus", "update_steps", "search_marketplace",
+		"list_plugin_accounts", "lookup_skill", "webview_browser",
+		"list_resources", "read_resource":
+		return "Tool", true
+	default:
+		return "", false
 	}
 }
