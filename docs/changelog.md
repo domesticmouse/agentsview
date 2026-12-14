@@ -11,6 +11,14 @@ The latest release is
 
 **Upgrade notes**
 
+- The built-in semantic search model changes to Granite 30M. Existing users of
+  the default Nomic recipe get the new model and index in the background, with
+  keyword search available until indexing finishes. Besides the 63 MB model,
+  this may download the local server and, on supported NVIDIA machines, a GPU
+  pack of up to about 825 MB. Configs that name a model or customize the recipe
+  stay on their current model. After migration, a
+  PostgreSQL replica that adopts the recipe needs its endpoint to serve Granite
+  30M and its old Nomic generation removed with `agentsview replica pg vectors drop <id>`.
 - If you installed a PostgreSQL or ClickHouse auto-push service from Homebrew
   before this release, rerun `agentsview replica pg service install` or
   `agentsview replica clickhouse service install` after upgrading so the service
@@ -19,6 +27,25 @@ The latest release is
 
 **New features**
 
+- The Docker image can sync [SSH remote hosts](/docs/remote-access/#ssh-remote-sync)
+  without a custom build, because it now includes an SSH client. See
+  [SSH hosts from a container](/docs/configuration/#ssh-hosts-from-a-container)
+  for mounting a dedicated key.
+- Save a default remote server for session, recall, insight, MCP and report
+  reads, with `--local` available for workstation reads. An explicit
+  `memory session-start --mode hosted-reader` also takes its read target,
+  including a named PostgreSQL target, from the memory environment variables.
+- A PostgreSQL push watcher that owns the archive now collects scheduled remote
+  hosts before its first push and on their intervals. Manual hosts remain manual.
+- The writable `agentsview` daemon can now run hosted raw capture and upload
+  when `[raw_sync] upload = true`, `server`, `device_id`, and a `0600`
+  `credential_file` are configured in `config.toml`, removing the need for a
+  separate background job or credentials in service files. Uploader health
+  (last capture, last accepted upload, outbox use, last error reason, and a
+  6-hour stall warning) appears in `agentsview daemon status`,
+  `agentsview serve status`, and `GET /api/v1/daemon/raw-sync`, and upload
+  retry logs now include the HTTP status or safe error code. See
+  [Laptop raw watch daemon](/docs/hosted-raw-sync/#laptop-raw-watch-daemon).
 - The watcher log now reports why discovery was needed, including
   backend event loss, fallback startup, native recovery and capacity limits.
   The causes stay visible when no pending overflow occurred and across
@@ -79,6 +106,16 @@ The latest release is
   original transcript and companions from configured local roots, remote
   mirrors, S3 roots, or configured snapshots with
   `agentsview session materialize`. See
+  [CLI Reference](/docs/commands/#agentsview-session).
+- Resume a Codex thread on a machine that never recorded it:
+  `agentsview session materialize <id> --cwd <checkout>` installs the thread's
+  original rollout files, including its earlier history pages, from configured
+  local, mirror, S3, or snapshot sources and prints a `codex resume` command.
+  See [CLI Reference](/docs/commands/#agentsview-session).
+- `agentsview session materialize` also recovers a Claude or Codex session
+  whose original transcript survives only in the local retained archive or a
+  configured directory attachment, installing its exact bytes and native
+  companions without replacing existing files. See
   [CLI Reference](/docs/commands/#agentsview-session).
 - Follow a shared embedding server that lists AgentsView to enable **Search by
   meaning** automatically after restart where the built-in choice applies;
@@ -151,6 +188,9 @@ The latest release is
 
 **Bug fixes**
 
+- Sync no longer reports a failure for every legacy Trae workspace that lists
+  draft chats with no messages, so `agentsview source sync` exits cleanly. The
+  drafts are skipped and the chats stored next to them are still imported.
 - VS Code Copilot, Positron, Windsurf, and Trae sessions from a folder like
   `My Project` or `Café` now show under that name instead of `My%20Project`.
   Sessions already imported update on upgrade while their files are on disk.

@@ -16,12 +16,14 @@ service.
   disposable cache. Schema and parser changes must migrate in place and resync
   selectively—never delete, drop, truncate, or recreate SQLite to handle
   data-version changes.
+
 - **Single-process daemon (`cmd/agentsview/`, `internal/sync/`,
   `internal/parser/`, `internal/server/`):** Session discovery, file watching,
   fallback polling, incremental parsing, usage-cache backfill, and the
   HTTP/SSE API share one process. The embedded Svelte 5 UI (`frontend/`), CLI
   commands, MCP tools, and Tauri desktop app (`desktop/`) talk to this daemon
   rather than maintaining competing writers.
+
 - **Source instances and read-only mirrors (`internal/readbase/`,
   `internal/postgres/`, `internal/clickhouse/`):** A local source instance
   owns ingestion and project corrections (see [domain terms](CONTEXT.md)) and
@@ -29,22 +31,25 @@ service.
   read-only serving. Shared replica catalog, analytics, and transcript read
   contracts live in `internal/readbase/` so mirror backends stay aligned with
   SQLite behavior.
+
 - **Full-text and semantic search (`internal/db/`, `internal/vector/`):**
   Full-text search relies on SQLite FTS5 (`-tags fts5`), with optional local
   embeddings for semantic and hybrid search.
+
 - **Local-first trust and privacy:** The daemon binds loopback by default and
   validates `Host` headers against DNS rebinding. Because real archives hold
   private codebases, prompts, and credentials, tracked code, tests, fixtures,
   documentation, commit messages, and PR text must use synthetic data only.
 
 - **Before searching files and after contract changes:** Before searching files
-  (`grep`, `find`, globbing, or opening source files) or modifying code, load the
-  [`agentsview-elephant`](.agents/skills/agentsview-elephant/SKILL.md) skill to
-  read [EGM.md](EGM.md), relevant subsystem `EGM.md` contracts, and active
-  design specs. After modifying public symbols, flags, schemas, or invariants,
-  update the corresponding `EGM.md` contract(s) (and parent blueprint `EGM.md`
-  when subsystem boundaries change) and re-run `agentsview-elephant` to verify
-  affected contracts and routing (never add `EGM.md` files under `docs/`).
+  (`grep`, `find`, globbing, or opening source files) or modifying code, load
+  the [`agentsview-elephant`](.agents/skills/agentsview-elephant/SKILL.md)
+  skill to read [EGM.md](EGM.md), relevant subsystem `EGM.md` contracts, and
+  active design specs. After modifying public symbols, flags, schemas, or
+  invariants, update the corresponding `EGM.md` contract(s) (and parent
+  blueprint `EGM.md` when subsystem boundaries change) and re-run
+  `agentsview-elephant` to verify affected contracts and routing (never add
+  `EGM.md` files under `docs/`).
 
 Requests to review, analyze, or explain are read-only unless changes are also
 requested. More specific guides override broader ones. Rely on hooks and linters
@@ -56,19 +61,19 @@ for project facts, setup, and commands.
 
 ## Where to Read Next
 
-| When touching...                                                                        | Read first                                                                                    |
-| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| When touching...                                                                           | Read first                                                                                        |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
 | Searching files, exploring code, or changing public symbols, flags, schemas, or invariants | [AgentsView Elephant skill](.agents/skills/agentsview-elephant/SKILL.md), [EGM blueprint](EGM.md) |
-| Features, bug fixes, tests, or test helpers (loopback listen, `deadlinetest`)           | [Testing rules](docs/agents/testing.md)                                                       |
-| SQLite, PostgreSQL, CockroachDB, ClickHouse, archive resync, or storage/backend tuning  | [Storage rules](docs/agents/storage.md)                                                       |
-| Watchers, polling, sync scheduling, background work, or memory investigations           | [Background work](docs/agents/background-work.md)                                             |
-| Build commands, toolchains, CI build tags, CI runner policy, merge queue, or deps       | [Build rules](docs/agents/build.md)                                                           |
-| S3 ingest, `S3Provider`, or `Source.S3Discovery`                                        | [S3 provider rules](docs/agents/s3-providers.md)                                              |
-| Any frontend file                                                                       | [Frontend instructions](frontend/AGENTS.md)                                                   |
-| Frontend controls, styling, accessibility, or reusable components                       | [Frontend instructions](frontend/AGENTS.md), [Design guide](DESIGN.md), [Product](PRODUCT.md) |
-| Domain terminology (projects, mapping rules, observed folders, mirrors)                 | [Domain language](CONTEXT.md)                                                                 |
-| Provider formats, parsers, usage/cost accounting, or new providers (reverify in change) | [Session format sources](docs/internal/session-format-sources.md)                             |
-| Public/internal docs, writing style, changelogs, release notes, screenshots, deploy     | [Docs maintainer guide](docs/README.md), [Capture guide](docs/screenshots/README.md)          |
+| Features, bug fixes, tests, or test helpers (loopback listen, `deadlinetest`)              | [Testing rules](docs/agents/testing.md)                                                           |
+| SQLite, PostgreSQL, CockroachDB, ClickHouse, archive resync, or storage/backend tuning     | [Storage rules](docs/agents/storage.md)                                                           |
+| Watchers, polling, sync scheduling, background work, or memory investigations              | [Background work](docs/agents/background-work.md)                                                 |
+| Build commands, toolchains, CI build tags, CI runner policy, merge queue, or deps          | [Build rules](docs/agents/build.md)                                                               |
+| S3 ingest, `S3Provider`, or `Source.S3Discovery`                                           | [S3 provider rules](docs/agents/s3-providers.md)                                                  |
+| Any frontend file                                                                          | [Frontend instructions](frontend/AGENTS.md)                                                       |
+| Frontend controls, styling, accessibility, or reusable components                          | [Frontend instructions](frontend/AGENTS.md), [Design guide](DESIGN.md), [Product](PRODUCT.md)     |
+| Domain terminology (projects, mapping rules, observed folders, mirrors)                    | [Domain language](CONTEXT.md)                                                                     |
+| Provider formats, parsers, usage/cost accounting, or new providers (reverify in change)    | [Session format sources](docs/internal/session-format-sources.md)                                 |
+| Public/internal docs, writing style, changelogs, release notes, screenshots, deploy        | [Docs maintainer guide](docs/README.md), [Capture guide](docs/screenshots/README.md)              |
 
 ## Build and Checks
 
@@ -76,6 +81,11 @@ for project facts, setup, and commands.
   tests with `go test -tags fts5 ./internal/<pkg> -run <Name>` (or
   `make test-short`, `make test`). After changing Go code, run `go fmt ./...`
   and `make vet` (`go vet -tags fts5 ./...`) before committing.
+- **Test cleanup order**: stop a worker, watcher, or server and wait for it to
+  exit in a `t.Cleanup` registered after the cleanups that remove its temp
+  directory and close its database, so it runs before them. Remove that
+  directory and close that database in a `t.Cleanup` too, since a `defer` runs
+  before every cleanup.
 - **Lint, hooks, and docs**: `make lint` (`golangci-lint`, `kennlint`,
   `nilaway`), `make docs-check`, `prek run` (pre-commit: lint config/SQL
   checks and `mdformat`), and `prek run --stage pre-push`.

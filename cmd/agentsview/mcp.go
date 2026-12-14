@@ -1,4 +1,4 @@
-// ABOUTME: `agentsview mcp` subcommand — serves the read-only MCP tools
+// ABOUTME: `agentsview mcp` subcommand — serves the MCP tools
 // ABOUTME: over the SessionService seam (stdio by default, or HTTP).
 package main
 
@@ -37,9 +37,9 @@ func newMCPCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "mcp",
-		Short: "Run an MCP server exposing read-only session retrieval tools",
+		Short: "Run an MCP server exposing session retrieval tools",
 		Long: `Start an MCP (Model Context Protocol) server over stdio (default) or
-StreamableHTTP, exposing read-only tools for searching and reading
+StreamableHTTP, exposing tools for searching and reading
 recorded agent sessions: search_sessions, list_sessions,
 get_session_overview, get_messages, get_compaction_summaries, get_memory_status,
 search_content, get_usage_summary, get_tool_calls, get_recent_edits,
@@ -171,6 +171,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 		"File containing bearer token for explicit --server requests")
 	cmd.Flags().Bool("pg", false,
 		"Read session data from configured PostgreSQL")
+	addLocalReadFlag(cmd, cmd.Flags())
 	cmd.Flags().StringVar(&profileName, "profile", string(mcpserver.ProfileFull),
 		"Tool profile to advertise (full or memory)")
 
@@ -183,7 +184,7 @@ func applyMemoryTargetEnv(cmd *cobra.Command, profileName string) error {
 		return nil
 	}
 	explicit := false
-	for _, name := range []string{"server", "server-token-file", "pg"} {
+	for _, name := range []string{"server", "server-token-file", "pg", "local"} {
 		if cmd.Flags().Changed(name) {
 			explicit = true
 			break
@@ -225,6 +226,9 @@ func applyMemoryTargetEnv(cmd *cobra.Command, profileName string) error {
 func resolveMCPService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
 	remote, _ := cmd.Flags().GetString("server")
 	if remote != "" {
 		if pgReadRequested(cmd) {
