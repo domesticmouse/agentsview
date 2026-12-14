@@ -48,4 +48,5 @@ language = "system"
 entry = "uvx --from mdformat==0.7.22 --with mdformat-frontmatter --with mdformat-mkdocs --with mdformat-tables==1.0.0 mdformat --wrap 80 --align-semantic-breaks-in-lists"
 types = ["markdown"]
 # Plugin skill and agent Markdown is checked against its generator by Go tests.
-exclude = "^docs/(activity|changelog|chat-import|commands|configuration|index|insights|pg-sync|quickstart|recent-edits|remote-access|session-api|session-intelligence|stats|token-usage|usage)\\.md$|^plugins/agentsview-memory/(agents|skills)/"
+# Vendored skills under .agents/skills/ are managed by the skills CLI.
+exclude = "^docs/(activity|changelog|chat-import|commands|configuration|index|insights|pg-sync|quickstart|recent-edits|remote-access|session-api|session-intelligence|stats|token-usage|usage)\\.md$|^plugins/agentsview-memory/(agents|skills)/|^\\.agents/skills/"
