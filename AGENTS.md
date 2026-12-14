@@ -189,3 +189,23 @@ for project facts, setup, and commands.
 1. **Fork PRs only** (not branches in this repo): keep at most one unreviewed PR
    per stack and at most 10 open PRs total; at 10, hold the next PR and tell
    the user.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and pull requests are tracked in GitHub on `domesticmouse/agentsview`
+(`origin`) via the `gh` CLI—never open issues or PRs against `upstream`
+(`kenn-io/agentsview`), as this is maintained as a standalone fork with no
+intent of upstreaming. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role triage vocabulary (`needs-triage`, `needs-info`,
+`ready-for-agent`, `ready-for-human`, `wontfix`). See
+`docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`CONTEXT.md` at repo root and `docs/adr/`). See
+`docs/agents/domain.md`.
