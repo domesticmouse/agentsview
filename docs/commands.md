@@ -2862,13 +2862,13 @@ subcommands reject symlinks escaping the project root and never load or mutate
 
 - `install`: Writes `plugin.json` (`0o644`, schema version `0.1.0`) and
   `mcp_config.json` (`0o644`, registering `"agentsview"` with
-  `"command": "agentsview"` and `"args": ["mcp"]`) inside
-  `agentsview-traces/` (`0o755`). Uses semantic JSON comparison so
-  whitespace-only edits stay `current` without `--force`. Refuses with exit `1`
-  before writing either file if any managed file is `modified` or `invalid`, or
-  if a sibling plugin declares `"name": "agentsview-traces"`, unless `--force`
-  is set. Never overwrites a directory at a target file path even with
-  `--force`.
+  `"command": "agentsview"` and `"args": ["mcp"]`, exposed by Antigravity as
+  `agentsview-traces_agentsview`) inside `agentsview-traces/` (`0o755`). Uses
+  semantic JSON comparison so whitespace-only edits stay `current` without
+  `--force`. Refuses with exit `1` before writing either file if any managed
+  file is `modified` or `invalid`, or if a sibling plugin declares
+  `"name": "agentsview-traces"`, unless `--force` is set. Never overwrites a
+  directory at a target file path even with `--force`.
 - `check`: Strictly read-only inspection reporting per-file state (`missing`,
   `current`, `stale`, `modified`, `invalid`), sibling plugin name collisions,
   and local warnings. Exits `0` when the plugin is `ready` with no name
@@ -2882,11 +2882,13 @@ subcommands reject symlinks escaping the project root and never load or mutate
 Both `install` and `check` emit non-fatal warnings when `agentsview` is missing
 from or shadowed on `PATH` (`path_missing`, `path_mismatch`), when
 `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` is set
-(`memory_env_shadowed`), when `AGENTSVIEW_NO_DAEMON=1` disables daemon
-auto-start (`daemon_auto_start_disabled`), or when `<project>/.agents/plugins.json`
-is present (`plugins_json_present`). Note that `agentsview mcp` exposes
-read-only queries across your full local archive (all archived repositories),
-not just `<project>`.
+(`memory_env_split_brain` — remote memory env targets apply only to a global
+`--profile memory` server while `agentsview-traces_agentsview` runs concurrently
+against the local daemon/SQLite archive), when `AGENTSVIEW_NO_DAEMON=1` disables
+daemon auto-start (`daemon_auto_start_disabled`), or when
+`<project>/.agents/plugins.json` is present (`plugins_json_present`). Note that
+`agentsview mcp` exposes read-only queries across your full local archive (all
+archived repositories), not just `<project>`.
 
 ______________________________________________________________________
 

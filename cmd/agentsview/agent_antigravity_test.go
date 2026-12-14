@@ -109,6 +109,7 @@ func TestAgentAntigravityLifecycle_GitRootAndJSON(t *testing.T) {
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, "unchanged "+pluginPath)
 	assert.Contains(t, stdout, "Next: reload or reopen the project in Antigravity")
+	assert.Contains(t, stdout, "agentsview-traces_agentsview")
 
 	// Remove in JSON mode.
 	stdout, stderr, err = runAgentAntigravityCLI("remove", "--json")
@@ -259,15 +260,22 @@ func TestAgentAntigravityPreflightWarnings(t *testing.T) {
 		assert.Equal(t, antigravityplugin.StatusReady, rep.Status)
 
 		var codes []string
+		var splitBrainMsg string
 		for _, w := range rep.Warnings {
 			codes = append(codes, w.Code)
+			if w.Code == "memory_env_split_brain" {
+				splitBrainMsg = w.Message
+			}
 		}
 		assert.ElementsMatch(t, []string{
 			"path_missing",
-			"memory_env_shadowed",
+			"memory_env_split_brain",
 			"daemon_auto_start_disabled",
 			"plugins_json_present",
 		}, codes)
+		assert.Contains(t, splitBrainMsg, "agentsview-traces_agentsview")
+		assert.Contains(t, splitBrainMsg, "concurrently")
+		assert.Contains(t, splitBrainMsg, "local daemon/SQLite archive")
 	})
 
 	t.Run("path mismatch and memory pg", func(t *testing.T) {
@@ -298,7 +306,7 @@ func TestAgentAntigravityPreflightWarnings(t *testing.T) {
 		}
 		assert.ElementsMatch(t, []string{
 			"path_mismatch",
-			"memory_env_shadowed",
+			"memory_env_split_brain",
 			"plugins_json_present",
 		}, codes)
 	})

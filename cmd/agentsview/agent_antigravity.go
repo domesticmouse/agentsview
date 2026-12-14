@@ -267,9 +267,10 @@ func collectAntigravityWarnings(projectRoot string, env antigravityEnv) []antigr
 	if strings.TrimSpace(env.getenv("AGENTSVIEW_MEMORY_SERVER")) != "" ||
 		strings.TrimSpace(env.getenv("AGENTSVIEW_MEMORY_PG")) != "" {
 		warnings = append(warnings, antigravityWarning{
-			Code: "memory_env_shadowed",
-			Message: "AGENTSVIEW_MEMORY_SERVER or AGENTSVIEW_MEMORY_PG is set; the workspace full-profile " +
-				"agentsview server shadows the global memory server and queries the local daemon/SQLite archive instead",
+			Code: "memory_env_split_brain",
+			Message: "AGENTSVIEW_MEMORY_SERVER or AGENTSVIEW_MEMORY_PG is set; those targets apply only to " +
+				"the global --profile memory server (agentsview), while the workspace full-profile server " +
+				"(agentsview-traces_agentsview) runs concurrently and queries the local daemon/SQLite archive",
 		})
 	}
 
@@ -371,7 +372,7 @@ func writeAntigravityHuman(w io.Writer, out antigravityCLIReport) error {
 		}
 	}
 	if out.Action == "install" {
-		if _, err := fmt.Fprintln(w, "Next: reload or reopen the project in Antigravity to activate the full-profile agentsview MCP server."); err != nil {
+		if _, err := fmt.Fprintln(w, "Next: reload or reopen the project in Antigravity to activate the full-profile agentsview-traces_agentsview MCP server."); err != nil {
 			return err
 		}
 	}

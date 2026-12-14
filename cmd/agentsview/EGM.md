@@ -549,9 +549,12 @@ remote-sync, vector-embedding, and recall-extraction workflows.
   `[agent_antigravity.go:collectAntigravityWarnings]` Never loads
   `config.toml`, opens SQLite, or starts a daemon; omitting `--dir` requires a
   Git repository root (returning exit `65` via `cliValidationError` outside a
-  repo rather than falling back to `cwd`); delegates all plugin manifest
-  reads/writes/removals (`0o755`/`0o644`) to `internal/antigravityplugin` and
-  sanitizes human-mode output via `sanitizeTerminal`.
+  repo rather than falling back to `cwd`); emits `memory_env_split_brain` when
+  remote memory env targets are set (explaining concurrent
+  `agentsview-traces_agentsview` local archive behavior); delegates all plugin
+  manifest reads/writes/removals (`0o755`/`0o644`) to
+  `internal/antigravityplugin` and sanitizes human-mode output via
+  `sanitizeTerminal`.
 
 ## Side Effects
 

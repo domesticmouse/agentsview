@@ -205,13 +205,13 @@ under 25.9 KB.
 
 ### Choose an installation route
 
-| Route                                  | Clients               | What you get                                                                                             | When to use it                                                                                                                                                |
-| -------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin                                 | Claude Code           | Recall skill, search agent, memory-profile server, and SessionStart sync hook; updates through `/plugin` | Use the complete memory package in Claude Code.                                                                                                               |
-| `agentsview agent setup`               | Claude Code and Codex | Recall skill, Claude search agent, memory-profile server, and SessionStart hook                          | Set up memory for installed clients. Use `--agent claude` or `--agent codex` to select one, and `--check` to inspect setup.                                   |
-| Plain MCP entry                        | MCP clients           | Full or memory-profile tools only                                                                        | Use the [Quick Start](#quick-start) entry for tools without a recall skill guiding proactive search.                                                          |
-| `agentsview skills install`            | Claude Code and Codex | Skill and Claude search agent only                                                                       | Install a skill with `--project` or `--server` and register a server named `agentsview` yourself. See the [CLI reference](/docs/commands/#agentsview-skills). |
-| `agentsview agent antigravity install` | Antigravity           | Project-scoped `plugin.json` and `mcp_config.json` registering the full-profile `agentsview` MCP server  | Upgrade opted-in projects from a global `--profile memory` entry to all ~24 trace-review tools without editing `~/.gemini/config/`.                           |
+| Route                                  | Clients               | What you get                                                                                                                                        | When to use it                                                                                                                                                |
+| -------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin                                 | Claude Code           | Recall skill, search agent, memory-profile server, and SessionStart sync hook; updates through `/plugin`                                            | Use the complete memory package in Claude Code.                                                                                                               |
+| `agentsview agent setup`               | Claude Code and Codex | Recall skill, Claude search agent, memory-profile server, and SessionStart hook                                                                     | Set up memory for installed clients. Use `--agent claude` or `--agent codex` to select one, and `--check` to inspect setup.                                   |
+| Plain MCP entry                        | MCP clients           | Full or memory-profile tools only                                                                                                                   | Use the [Quick Start](#quick-start) entry for tools without a recall skill guiding proactive search.                                                          |
+| `agentsview skills install`            | Claude Code and Codex | Skill and Claude search agent only                                                                                                                  | Install a skill with `--project` or `--server` and register a server named `agentsview` yourself. See the [CLI reference](/docs/commands/#agentsview-skills). |
+| `agentsview agent antigravity install` | Antigravity           | Project-scoped `plugin.json` and `mcp_config.json` registering the full-profile `agentsview` MCP server (exposed as `agentsview-traces_agentsview`) | Expose all ~24 trace-review tools inside opted-in projects without editing `~/.gemini/config/`.                                                               |
 
 To install the Claude Code plugin, make sure `agentsview` is on your `PATH`,
 then run:
@@ -268,19 +268,27 @@ agentsview agent antigravity install
 This creates `<project>/.agents/plugins/agentsview-traces/plugin.json` and
 `mcp_config.json` registering the `"agentsview"` stdio server with
 `agentsview mcp` (the full profile), without modifying `~/.gemini/config/`.
-Antigravity's workspace plugin precedence shadows a global `"agentsview"`
-(`--profile memory`) entry in that repository, exposing all ~24 trace-review
-tools through a single stdio process. Generated files contain no local binary
-paths, secrets, or build versions and are safe to commit to git.
+Antigravity namespaces plugin MCP servers as `<plugin_name>_<server_name>`, so
+this server is exposed at runtime as `agentsview-traces_agentsview` rather than
+shadowing a global `"agentsview"` (`--profile memory`) entry. When both are
+enabled, Antigravity runs two concurrent read-only stdio processes sharing the
+local daemon, and the 5 memory tools appear on both servers. Generated files
+contain no local binary paths, secrets, or build versions and are safe to commit
+to git.
 
 Because the full profile does not read `AGENTSVIEW_MEMORY_*` environment
-variables, the workspace server queries your local daemon/SQLite archive. It
-also grants read-only access to your entire local archive across all
+variables, setting `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` only
+targets the global `--profile memory` server (`agentsview`), while
+`agentsview-traces_agentsview` runs concurrently against your local
+daemon/SQLite archive (split-brain). If you want a single stdio process or want
+to avoid split-brain with remote memory environment targets, disable the global
+`agentsview` server or use the workspace plugin standalone. The full-profile
+server also grants read-only access to your entire local archive across all
 repositories, not only the current project. Run
 `agentsview agent antigravity check` to verify manifest state and local warnings
 (`PATH`, `AGENTSVIEW_MEMORY_*`, `AGENTSVIEW_NO_DAEMON=1`, or
-`.agents/plugins.json`), and run `agentsview agent antigravity remove` to roll
-back to global behavior.
+`.agents/plugins.json`), and run `agentsview agent antigravity remove` to remove
+the workspace plugin.
 
 To check both this server's status and your installed client integrations, run
 `agentsview doctor memory`. Pass `--plugin-root` with the native package root to
