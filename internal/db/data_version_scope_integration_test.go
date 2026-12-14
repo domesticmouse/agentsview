@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	gosync "sync"
 	"testing"
 	"time"
 
@@ -3435,8 +3436,10 @@ func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
 		DisableFilesystemProjectDiscovery: true,
 	}
 	engine := sync.NewEngine(ctx, database, cfg)
+	closeEngine := gosync.OnceFunc(engine.Close)
+	t.Cleanup(closeEngine)
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
-	engine.Close()
+	closeEngine()
 
 	ideSessionID := "antigravity:" + agID
 	cliSessionID := "antigravity-cli:" + agID
@@ -3477,8 +3480,8 @@ func TestAntigravityMultiItemUserInputScopedUpgrade(t *testing.T) {
 
 	fresh := dbtest.OpenTestDB(t)
 	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	t.Cleanup(freshEngine.Close)
 	require.Equal(t, 3, freshEngine.SyncAll(ctx, nil).Synced)
-	freshEngine.Close()
 
 	for _, id := range []string{ideSessionID, cliSessionID, codexSessionID} {
 		assertParsedSessionEqual(t, reopened, fresh, id)
@@ -3536,8 +3539,10 @@ func TestAntigravityTraceCorrectnessScopedUpgrade(t *testing.T) {
 		DisableFilesystemProjectDiscovery: true,
 	}
 	engine := sync.NewEngine(ctx, database, cfg)
+	closeEngine := gosync.OnceFunc(engine.Close)
+	t.Cleanup(closeEngine)
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
-	engine.Close()
+	closeEngine()
 
 	ideSessionID := "antigravity:" + brainID
 	cliSessionID := "antigravity-cli:" + cliID
@@ -3584,8 +3589,8 @@ func TestAntigravityTraceCorrectnessScopedUpgrade(t *testing.T) {
 
 	fresh := dbtest.OpenTestDB(t)
 	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	t.Cleanup(freshEngine.Close)
 	require.Equal(t, 3, freshEngine.SyncAll(ctx, nil).Synced)
-	freshEngine.Close()
 
 	for _, id := range []string{ideSessionID, cliSessionID, codexSessionID} {
 		assertParsedSessionEqual(t, reopened, fresh, id)

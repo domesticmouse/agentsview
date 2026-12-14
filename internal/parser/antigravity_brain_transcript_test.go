@@ -514,6 +514,7 @@ func TestAntigravityBrainTranscriptFullPreferenceAndFallbacks(t *testing.T) {
 		// Over-cap (> 64 MiB) fallback.
 		f, err := os.Create(fullPath)
 		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.Close() })
 		_, err = f.Seek(maxAntigravityBrainTranscriptBytes, 0)
 		require.NoError(t, err)
 		_, err = f.Write([]byte("x"))
@@ -562,7 +563,9 @@ func TestLinkAntigravitySubagentToolCallsEdgeCases(t *testing.T) {
 		childTwo = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
 	)
 	makeResult := func(callID, text string) ParsedMessage {
-		raw, _ := json.Marshal(text)
+		t.Helper()
+		raw, err := json.Marshal(text)
+		require.NoError(t, err)
 		return ParsedMessage{
 			Role: RoleUser,
 			ToolResults: []ParsedToolResult{{
